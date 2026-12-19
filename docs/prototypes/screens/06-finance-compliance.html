@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>资金与合规中枢 · 远帆工作台</title><link rel="stylesheet" href="../assets/design.css"></head>
+<body><header><span class="logo"><svg viewBox="0 0 32 32" width="25" fill="none" stroke="white" stroke-width="2"><path d="M3 23L16 4l13 19-13-7z M8 26l8-5 8 5"/></svg></span><b>远帆工作台</b><small>中国出海业务中心</small><span class="env">模拟示例数据</span></header>
+<div class="shell"><aside><a class="" href="../screens/01-dashboard.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 3h8v8H3z M14 3h7v5h-7z M3 14h8v7H3z M14 11h7v10h-7z"/></svg> 岗位决策首页</a><label>业务工作区</label><a class="" href="../screens/03-product-master.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"/></svg>商品与模板<small>P1</small></a><a class="" href="../screens/02-ai-marketing-studio.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 9l17-5v15L3 14z M6 15l2 6h4l-2-5"/></svg>营销与发布<small>P1</small></a><a class="" href="../screens/04-quote-change-recalc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 21v-2a5 5 0 0110 0v2 M9 12a4 4 0 100-8 4 4 0 000 8 M16 5q6 1 3 7"/></svg>线索与 CRM<small>P2</small></a><a class="" href="../screens/04-quote-change-recalc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 4h20v13H9l-5 4v-4H2z M6 9h12 M6 13h7"/></svg>沟通与翻译<small>P2</small></a><a class="" href="../screens/04-quote-change-recalc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 2h14v20H5z M8 7h8 M8 11h3 M13 11h3 M8 15h3 M13 15h3"/></svg>采购与报价<small>P2</small></a><a class="" href="../wireframes/02-core-flow-wireframe.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 2h10l4 4v16H5z M14 2v6h5 M8 13h8 M8 17h8"/></svg>订单与单证<small>P3</small></a><a class="" href="../screens/05-warehouse-reconcile.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 9l10-6 10 6v12H2z M6 21V11h12v10 M6 15h12"/></svg>仓配与售后<small>P3</small></a><a class="active" href="../screens/06-finance-compliance.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 5h20v15H2z M2 10h20 M15 16h4"/></svg>资金与利润<small>P4</small></a><a class="" href="../screens/06-finance-compliance.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-6"/></svg>合规规则<small>P4</small></a><a class="" href="../wireframes/01-ia-roadmap.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 2v5m6-5v5M3 7h10v3q0 5-5 5v5h6q5 0 5-6V9"/></svg>集成与治理<small>P1→P4</small></a><label>产品规划</label><a href="../wireframes/01-ia-roadmap.html">平台架构与路线 ↗</a><a href="../wireframes/02-core-flow-wireframe.html">核心业务闭环 ↗</a></aside>
+<main class=""><div class="head"><div><div class="eyebrow">FINANCE & CONTROL</div><h1>资金与合规中枢</h1><p>FIN-18　／　远帆工贸 · 示例出口店　／　订单组 SO-11 + SO-12</p></div>
+<div class="controls"><label>当前岗位　<select id="role"><option>财务</option><option>运营</option></select></label>
+<button class="primary" id="export">导出已复核摘要</button></div></div>
+<div class="grid"><div class="three">
+<div class="value"><b>报价预计收入 · Q-18</b><div class="num">USD 10,000</div><small>订单组收入预估 · 结算币 USD</small></div>
+<div class="value"><b>账单已出 · BL-18</b><div class="num">USD 8,000</div><small>另有 USD 2,000 待出账</small></div>
+<div class="value"><b>实际到账 · R-18</b><div class="num">USD 8,000</div><small>原币独立流水 · 人民币折算汇率待补</small></div>
+</div>
+<section style="padding:13px 20px">
+<div class="row"><b>导出审计</b><small>仅本主体、本店财务可导出 FIN-18 v2 已复核的原币摘要</small></div>
+<div id="audit" role="status"><p><span class="tag bad">已拒绝（403）</span>　09:12　运营尝试导出 FIN-18 银行流水附件 · 岗位无权访问</p></div>
+</section>
+<div class="cols"><section><h2>一笔汇款拆配多单</h2><table><thead><tr><th>汇款 R-18</th><th>原币分配</th><th>核销依据</th></tr>
+</thead><tbody><tr><td>订单 SO-11</td><td>USD 5,000</td><td>付款附言与账单已核</td></tr>
+<tr><td>订单 SO-12</td><td>USD 3,000</td><td>客户对账明细已核</td></tr>
+</tbody></table>
+<p>8,000 − 5,000 − 3,000 = 0 USD 未分配。人民币折算汇率待补 · 财务。</p><details><summary>查看跨期分摊依据与独立利润示例</summary><p>按原单及费用归属期分摊，单列入账期与汇差；已在结算中扣除的费用不重复扣减。按商品、客户、店铺及批次汇总贡献利润。</p><p>另单 Q-01 变更后预计贡献利润 ¥9,000，仅作利润示例，不计入 FIN-18 的收入与回款。</p></details></section>
+<section><h2>收款账号变更</h2><span class="tag bad">暂停处理</span><h3>外部邮件请求修改收款账户</h3><div class="notice ">严禁自动改写收款资料。财务通过预留独立渠道回拨并归档凭证，有权人员确认后处理。</div><small>当前责任人 · 财务主管　｜　独立核实凭证待补</small></section>
+</div><section><h2>合规规则复核队列</h2><table><thead><tr><th>适用场景</th><th>触发项与所需凭证</th><th>状态</th><th>有权复核人<br><small>示例分工，待业务拍板</small></th></tr>
+</thead><tbody><tr><td>9810 海外仓预退税</td><td>报关单项、销售凭据、退件批次</td><td><span class="tag warn">销售凭据待补</span></td><td>税务负责人</td></tr>
+<tr><td>欧盟 GPSR 第 19 条</td><td>远程销售页面、责任人及语言警示</td><td><span class="tag ">页面待审</span></td><td>合规经理</td></tr>
+<tr><td>欧盟 2026-07 低值小包临时关税模拟</td><td>目的地、申报方式、商品归类、生效日期</td><td><span class="tag warn">归类待核</span></td><td>关务负责人</td></tr>
+<tr><td>商标／素材授权</td><td>区域、渠道与权利期限</td><td><span class="tag warn">授权将到期</span></td><td>法务负责人</td></tr>
+<tr><td>拒付争议脱敏证据包</td><td>订单、签收、条款快照与沟通记录</td><td><span class="tag ">脱敏待审</span></td><td>支付争议负责人</td></tr>
+</tbody></table>
+<details><summary>查看规则版本与处理边界</summary><p>模拟规则集 R-04。责任人核对交易日期适用的官方版本、合同及原件，复核后确认处理。归类未知暂停确定税额，申报和提交均由有权人员执行。</p></details></section>
+</div><footer>远帆工作台　／　模拟示例数据　·　离线原型　<a href="../index.html" target="_top">打开原型目录 ↗</a></footer>
+</main>
+</div><script>
+document.getElementById("export").onclick=()=>{
+    const role=document.getElementById("role").value;
+    const allowed=role==="财务";
+    const line=document.createElement("p");
+    const tag=document.createElement("span");
+    tag.className="tag "+(allowed?"ok":"bad");
+    tag.textContent=allowed?"已生成":"已拒绝（403）";
+    const time=new Date().toLocaleTimeString("zh-CN",{hour12:false});
+    line.append(tag,"　"+time+"　"+role+" · FIN-18 v2 脱敏摘要"+(allowed?" · 本店原币口径":" · 岗位无权访问"));
+    document.getElementById("audit").prepend(line);
+    if(!allowed)return;
+    const a=document.createElement("a");
+    a.download="FIN-18-v2.txt";
+    const summary=["模拟示例数据 · 远帆工贸 / 示例出口店","FIN-18 v2 已复核原币摘要 · SO-11 + SO-12",
+        "Q-18 预计 USD 10,000","BL-18 已出 USD 8,000 · 待出 USD 2,000",
+        "R-18 实收 USD 8,000 · 人民币汇率待补","财务导出 "+time];
+    const url=URL.createObjectURL(new Blob([summary.join("\n")],{type:"text/plain;charset=utf-8"}));
+    a.href=url;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+</script>
+<script>if(parent!==window)parent.postMessage('screens/06-finance-compliance','*')</script>
+</body></html>

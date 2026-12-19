@@ -1,0 +1,33 @@
+# Dependencies, build output and caches
+node_modules/
+.next/
+dist/
+build/
+coverage/
+.turbo/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local logs, editors and OS files
+*.log
+logs/
+.idea/
+.vscode/
+*.swp
+*.suo
+*.user
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
