@@ -1,0 +1,14 @@
+{
+  "name": "@ftw/worker",
+  "private": true,
+  "version": "0.1.0",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "scripts": {
+    "compile": "esbuild src/*.ts --outdir=dist --format=cjs --platform=node --target=node24 --tsconfig=../../tsconfig.base.json --log-level=warning"
+  },
+  "dependencies": {
+    "@ftw/persistence": "workspace:*",
+    "bullmq": "^5"
+  }
+}

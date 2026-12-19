@@ -1,0 +1,208 @@
+import {
+  fieldTypes,
+  IndustryPack,
+  type Product,
+  type ProductInput,
+  type Facts,
+  type Pack,
+  type Media,
+  type Review,
+} from '@ftw/contracts'
+import { requireThat, Session, uid, Fault } from './db'
+export async function packs(s: Session) {
+  return (await s.rows('SELECT definition FROM industry_pack_versions WHERE @e ORDER BY pack_code')).map(
+    (r) => IndustryPack.parse(r.definition),
+  )
+}
+export async function current(s: Session, product: string) {
+  const head = await s.one<Product>(
+    'SELECT p.sku,v.* FROM products p JOIN product_versions v ON v.version_id=p.current_version_id AND @e.v WHERE @e.p AND p.product_id=?',
+    product,
+  )
+  const partitions: Product['partitions'] = {}
+  for (const row of await s.rows<{ pack_version_id: string; extension_values: Facts }>(
+    'SELECT * FROM product_extensions WHERE @e AND product_version_id=?',
+    head.version_id,
+  ))
+    partitions[row.pack_version_id] = row.extension_values
+  const tasks = await s.rows<Product['tasks'][number]>(
+    'SELECT field_key,owner_id,due_at FROM missing_evidence_tasks WHERE @e AND product_version_id=? ORDER BY field_key',
+    head.version_id,
+  )
+  const pack = await s.one<Pack>(
+    'SELECT pack_code FROM industry_pack_versions WHERE @e AND pack_version_id=?',
+    head.pack_version_id,
+  )
+  return {
+    ...head,
+    pack_code: pack.pack_code,
+    partitions,
+    facts: partitions[head.pack_version_id],
+    tasks,
+  }
+}
+export async function saveProduct(
+  s: Session,
+  input: ProductInput,
+  product_id: string = uid(),
+  expected?: string,
+) {
+  const old = expected ? await current(s, product_id) : null
+  if (old) {
+    requireThat(old.version_id === expected, 409, 'stale_version')
+    requireThat(old.sku === input.sku, 422, 'immutable_sku')
+  }
+  const version_id = uid(),
+    pack_version_id = input.pack_version_id
+  const pack = IndustryPack.parse(
+    (
+      await s.one(
+        'SELECT definition FROM industry_pack_versions WHERE @e AND pack_code=? AND pack_version_id=?',
+        input.pack_code,
+        pack_version_id,
+      )
+    ).definition,
+  )
+  const partitions = { ...old?.partitions }
+  const restored = Object.fromEntries(
+    Object.entries(
+      old?.pack_version_id === pack_version_id ? {} : (partitions[pack_version_id] ?? {}),
+    ).map(([k, v]) => [k, { ...v, verification: 'unverified' as const }]),
+  )
+  const facts: Facts = { ...restored, ...input.facts }
+  for (const [key, f] of Object.entries(facts)) {
+    const def = pack.schema.find((d) => d.key === key)
+    requireThat(def && fieldTypes[def.type].safeParse(f.value).success, 422, 'field_type', key)
+  }
+  partitions[pack_version_id] = facts
+  if (!old)
+    await s.insert('products', { sku: input.sku, product_id, current_version_id: version_id }, 'entity')
+  await s.insert(
+    'product_versions',
+    {
+      product_id,
+      version_id,
+      version_no: (old?.version_no ?? 0) + 1,
+      previous_version_id: old?.version_id ?? null,
+      pack_version_id,
+      name_zh: input.name_zh,
+      name_en: input.name_en,
+      flags: input.flags,
+      shared_banned_terms: input.shared_banned_terms,
+      material: facts.material?.value ?? null,
+      units_per_pack: facts.units_per_pack?.value ?? null,
+      change_reason: input.change_reason,
+    },
+    'entity',
+  )
+  for (const [pid, values] of Object.entries(partitions))
+    await s.insert(
+      'product_extensions',
+      { product_version_id: version_id, pack_version_id: pid, extension_values: values },
+      'entity',
+    )
+  for (const def of pack.schema) {
+    const f = facts[def.key],
+      verified = f?.verification === 'verified'
+    const required =
+      def.required_if === 'always' ||
+      input.flags[def.required_if] ||
+      (def.required_if === 'fitment' && (input.flags.aftermarket || !!facts.fitments))
+    const base = { product_version_id: version_id, pack_version_id, field_key: def.key }
+    await s.insert(
+      'product_facts',
+      {
+        product_version_id: version_id,
+        field_key: def.key,
+        value: f ? JSON.stringify(f.value) : null,
+        unit: def.unit,
+        source_ref: f?.source_ref ?? null,
+        verification: f?.verification ?? 'missing',
+        allowed: f?.allowed ?? false,
+        verified_by: verified ? s.actor.role : null,
+        verified_at: verified ? new Date() : null,
+        owner_role: def.owner_role,
+        missing_reason: verified ? null : '待补证',
+      },
+      'entity',
+    )
+    if (required && !verified)
+      await s.insert(
+        'missing_evidence_tasks',
+        { ...base, owner_id: def.owner_role, due_at: new Date(Date.now() + 3 * 86400000) },
+        'entity',
+      )
+  }
+  if (old) {
+    await s.rows(
+      'UPDATE products SET current_version_id=? WHERE @e AND product_id=?',
+      version_id,
+      product_id,
+    )
+    await reset(s, 'c.product_version_id=?', old.version_id)
+  }
+  await s.audit('product.version', product_id, 'ok', {
+    version_id,
+    previous_version_id: old?.version_id ?? null,
+  })
+  return current(s, product_id)
+}
+// A shared dependency invalidates outstanding approvals in every consuming workspace.
+export async function reset(s: Session, condition: string, id: string) {
+  const rows = await s.rows<{
+    store_id: string
+    workspace: string
+    content_version_id: string
+    account_id: string
+    action: string
+    report_id: string
+    digest: string
+    decision: string
+  }>(
+    `SELECT DISTINCT ON (a.store_id,a.workspace,a.content_version_id) a.* FROM approval_events a
+JOIN content_versions c ON @e.c AND c.store_id=a.store_id AND c.workspace=a.workspace AND c.version_id=a.content_version_id
+WHERE @e.a AND ${condition}
+ORDER BY a.store_id,a.workspace,a.content_version_id,a.created_at DESC`,
+    id,
+  )
+  for (const r of rows) {
+    if (r.decision !== 'approved') continue
+    const other = new Session(s.sql, {
+      ...s.actor,
+      scope: { ...s.scope, store_id: r.store_id, workspace: r.workspace },
+    })
+    await other.insert('approval_events', {
+      approval_id: uid(),
+      decision: 'reset',
+      content_version_id: r.content_version_id,
+      account_id: r.account_id,
+      action: r.action,
+      report_id: r.report_id,
+      digest: r.digest,
+    })
+    await other.audit('approval.reset', r.content_version_id)
+  }
+}
+export type Asset = ReturnType<typeof Media.parse> & {
+  object_ref: string
+  channels: string[]
+  regions: string[]
+}
+export async function assets(s: Session) {
+  return s.rows<Asset>(`SELECT m.*, r.channels,r.regions,CASE WHEN r.decision IS NULL THEN 'pending_review'
+WHEN r.decision='revoked' THEN 'revoked' WHEN r.valid_to<=clock_timestamp() THEN 'expired'
+WHEN r.valid_from>clock_timestamp() THEN 'pending_review' ELSE 'approved' END AS rights_status
+FROM media_versions m LEFT JOIN LATERAL (SELECT * FROM rights_reviews WHERE @e AND media_version_id=m.version_id ORDER BY created_at DESC LIMIT 1) r ON true WHERE @e.m ORDER BY m.created_at DESC`)
+}
+export async function asset(s: Session, id: string) {
+  const a = (await assets(s)).find((v) => v.version_id === id)
+  if (!a) throw new Fault(403, 'scope_denied')
+  return a
+}
+export async function review(s: Session, id: string, data: ReturnType<typeof Review.parse>) {
+  await asset(s, id)
+  await s.insert('rights_reviews', { review_id: uid(), media_version_id: id, ...data }, 'entity')
+  await reset(s, "c.payload->'images' @> to_jsonb(?::text)", id)
+  await s.audit('rights.review', id, data.decision)
+  return asset(s, id)
+}

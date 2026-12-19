@@ -1,6 +1,6 @@
 # 跨工具基础命令手册
 
-以[核心准则](../AGENTS.md)控制范围，以[PRD](PRD-AI外贸工作台需求文档.md)决定验收。以下 PowerShell 块适用 Windows PowerShell 5.1。第一节在项目根目录可直接执行；第二节需要 Orca 协调会话，派发及消息会产生实际操作，仅在相应任务得到授权时使用。第三节是会话指令，第四节是未绑定的工程契约。
+以[核心准则](../AGENTS.md)控制范围，以[PRD](PRD-AI外贸工作台需求文档.md)决定验收。以下 PowerShell 块适用 Windows PowerShell 5.1。第一节在项目根目录可直接执行；第二节需要 Orca 协调会话，派发及消息会产生实际操作，仅在相应任务得到授权时使用。第三节是会话指令，第四节是已绑定的工程命令。
 
 ## 1　文档、离线原型与技术选型阶段的只读检查
 
@@ -97,10 +97,11 @@ Select-String -LiteralPath 'AGENTS.md' -Encoding UTF8 -SimpleMatch -Pattern '未
 
 ```powershell
 $archive = @('CLAUDE.md','.claude/commands/review-change.md','.claude/commands/check-prd-alignment.md')
-$inventory = @(($files + $archive + @("$baseName.md","$baseName.docx") + $assets.FullName) | ForEach-Object { (Get-Item -LiteralPath $_ -ErrorAction Stop).FullName } | Sort-Object -Unique)
+$engineering = @(& git -c core.quotepath=false ls-files --cached --others --exclude-standard -- apps packages package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json eslint.config.mjs .env.example docker-compose.yml)
+$inventory = @(($files + $archive + $engineering + @("$baseName.md","$baseName.docx") + $assets.FullName) | ForEach-Object { (Get-Item -LiteralPath $_ -ErrorAction Stop).FullName } | Sort-Object -Unique)
 $manifest = foreach ($entry in $inventory) {
     $file = Get-Item -LiteralPath $entry -ErrorAction Stop
-    $lines = if ($file.Name -eq '.gitignore' -or $file.Extension -in '.md','.html','.css','.svg','.js') {
+    $lines = if ($file.Extension -notin '.png','.docx') {
         (Get-Content -LiteralPath $file.FullName -Encoding UTF8).Count
     } else { '不适用' }
     $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -170,14 +171,14 @@ worker 按自身任务前言给出的确切 task、dispatch 与 from 回报一�
 
 ## 4　工程质量门禁契约
 
-**待脚手架初始化后绑定。** 下列为五个能力名称，当前无本地脚本、包管理器或 CI 绑定，不能作为现成命令执行。方案 A 脚手架建立时登记每项实际命令、工作目录、所需环境及成功条件。
+在仓库根目录使用 Node.js 24.14.1、pnpm 11.1.1，首次执行 `pnpm install`。五项门禁独立运行，退出码均须为 0。测试用内存 PGlite、模拟对象存储和直接调用的作业处理器，无需外部服务、生产数据或 API 密钥。
 
-| 契约名 | 绑定后的最小成功条件 |
+| 根目录命令 | 最小成功条件 |
 | --- | --- |
-| lint | 所改文件满足项目静态规范 |
-| typecheck | 变更路径的类型与接口校验通过 |
-| test | 关键正常路径及有影响的失败边界满足验收 |
-| build | 目标运行环境构建产物成功 |
-| formula-test | 十进制金额与舍入口径可重现 PRD 场景 A；场景 B 区分短少、待检、获批及到账，覆盖缺失费用与重复扣减边界 |
+| `pnpm lint` | ESLint 检查 apps 与 packages 下全部源码 |
+| `pnpm typecheck` | TypeScript strict 全仓源码类型检查通过 |
+| `pnpm test` | 行业模板与 UTM、迁移种子、Nest 路由、权限审计、预检锁版及复位、幂等与查证通过 |
+| `pnpm build` | 共享包、API、Worker 生成 Node 产物，Next.js 生产构建完成 |
+| `pnpm formula-test` | 十进制金额与舍入口径可重现 PRD 场景 A；场景 B 区分短少、待检、获批及到账，覆盖缺失费用与重复扣减边界 |
 
-当前文档与离线原型阶段可报告文档、算式、命令文本和已实测的离线原型交互与截图。工程门禁实际绑定并运行后，方可报告对应实现通过。
+另用 `docker compose config --quiet` 校验 Compose。五项门禁与配置解析不覆盖镜像拉取、跨容器调度、真实模型和渠道联调、人工验收或开发机部署。启动与演示步骤见[项目首页](../README.md)。

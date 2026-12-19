@@ -1,0 +1,29 @@
+{
+  "name": "@ftw/api",
+  "private": true,
+  "version": "0.1.0",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "scripts": {
+    "compile": "esbuild src/*.ts --outdir=dist --format=cjs --platform=node --target=node24 --tsconfig=../../tsconfig.base.json --log-level=warning"
+  },
+  "dependencies": {
+    "@ftw/contracts": "workspace:*",
+    "@ftw/persistence": "workspace:*",
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-express": "^11",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "@aws-sdk/client-s3": "^3",
+    "sharp": "^0.34",
+    "ioredis": "^5",
+    "@types/express": "^5",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3",
+    "supertest": "^7",
+    "@types/supertest": "^6"
+  }
+}

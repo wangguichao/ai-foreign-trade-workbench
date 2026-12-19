@@ -1,0 +1,112 @@
+name: ftw
+x-database: &database
+  DATABASE_URL: postgresql://ftw:${POSTGRES_PASSWORD:-demo-local-postgres}@postgres:5432/ftw
+x-services: &services
+  <<: *database
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  CHANNEL_PUBLISH_MODE: ${CHANNEL_PUBLISH_MODE:-mock}
+x-ready: &ready
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ftw
+      POSTGRES_USER: ftw
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo-local-postgres}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ftw", "-d", "ftw"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes","--maxmemory-policy","noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 4s
+      timeout: 3s
+      retries: 25
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-ftw-demo}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-demo-local-objects}
+    volumes:
+      - minio-data:/data
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment: *database
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh","-ec","node packages/persistence/dist/migrate.js && node packages/persistence/dist/seed.js"]
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      <<: *services
+      PORT: "3001"
+      BIND_HOST: 0.0.0.0
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:18900}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-ftw-demo}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-demo-local-objects}
+      S3_BUCKET: ${S3_BUCKET:-ftw-private}
+      AI_PROVIDER_MODE: ${AI_PROVIDER_MODE:-mock}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_TEXT_MODEL: ${OPENAI_TEXT_MODEL:-}
+      OPENAI_IMAGE_MODEL: ${OPENAI_IMAGE_MODEL:-gpt-image-2.5-sunburst}
+      OPENAI_IMAGE_FAST_MODEL: ${OPENAI_IMAGE_FAST_MODEL:-gpt-image-2.5-flare}
+    ports:
+      - "${PUBLISH_BIND_IP:-127.0.0.1}:${API_PORT:-18901}:3001"
+    restart: on-failure
+    depends_on:
+      <<: *ready
+      minio:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/v1/health').then(r=>r.json()).then(r=>process.exit(r.data.status==='ok'?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 25
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    environment: *services
+    restart: on-failure
+    depends_on: *ready
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      API_PORT: ${API_PORT:-18901}
+    ports:
+      - "${PUBLISH_BIND_IP:-127.0.0.1}:${WEB_PORT:-18900}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+networks:
+  default:
+    name: ftw-network
+volumes:
+  postgres-data:
+    name: ftw-postgres-data
+  redis-data:
+    name: ftw-redis-data
+  minio-data:
+    name: ftw-minio-data

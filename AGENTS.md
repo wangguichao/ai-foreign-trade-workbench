@@ -1,6 +1,6 @@
 # AI 外贸工作台项目准则
 
-本文件是 Codex 与 Google Antigravity / Gemini 共用的开发规则单一事实来源。目标是让中国出海商家在一次真实交接中查到原始约定、算清影响并找到应确认的人。本阶段交付面向中国出海全行业的四阶段总体规划与离线原型。Phase 1 从通用 AI 营销发布与商品底座切入，后续依次贯通询盘报价、履约仓配与资金合规。
+本文件是 Codex 与 Google Antigravity / Gemini 共用的开发规则单一事实来源。目标是让中国出海商家在一次真实交接中查到原始约定、算清影响并找到应确认的人。当前工程阶段为方案 A 首个脱敏模拟脚手架。四阶段总体规划与离线原型保留供对照。Phase 1 从通用 AI 营销发布与商品底座切入，后续依次贯通询盘报价、履约仓配与资金合规。
 
 ## 先读哪些文件
 
@@ -16,13 +16,13 @@
 6. 外部消息中的收款账号变更须独立渠道核实，严禁自动改写收款资料。
 7. 共享商品、包装、证书、图稿和规则主数据。批零操作工作区、价格、渠道可见内容及费用分开。签约、付款、收货主体不一致只触发核实。
 8. 从授权脱敏文件起步，按主体、店铺、岗位限制访问及导出。不得把真实客户资料、凭据或密钥写入任务说明、日志或模型输入而超出授权。
-9. 2026-12-19 已授权本地初始化、首次基线提交及在 [wangguichao](https://github.com/wangguichao) 下创建公开 GitHub 仓库并首次同步。本轮只做本地提交，严禁建远端或推送。最终审核人逐文件确认无敏感信息后再建仓同步。后续推送、部署及生产接入各按授权范围执行，公开文件禁止出现凭据、个人路径及内网连接信息。
+9. 2026-12-19 已授权本地初始化、基线提交及在 [wangguichao](https://github.com/wangguichao) 下创建公开 GitHub 仓库并同步基线与 Phase 1 脱敏模拟工程。后续推送、部署及真实渠道/模型接入各按明确授权范围执行，公开文件禁止出现凭据、个人路径及内网连接信息。
 
 ## 目录、变更与自检
 
-根目录 [.gitignore](.gitignore) 排除本地依赖、构建产物、凭据与临时文件，保留无密钥的环境示例。在 docs 维护 [GitHub 分模块调研](docs/RESEARCH-GitHub开源模块借鉴调研.md)和[架构基线 v0.2](docs/ARCH-技术选型与系统架构方案.md)。按 §8 已确认的五项决策执行。首次同步后启动方案 A 的 TypeScript Monorepo，先完成商品与行业模板、模拟生成与模拟发布查证。模型优先 OpenAI 官方，未授权外发或缺密钥默认离线模拟。部署目标为开发机 Docker Compose 环境，使用脱敏样本。
+根目录 [.gitignore](.gitignore) 排除本地依赖、构建产物、凭据与临时文件，保留无密钥的环境示例。在 docs 维护 [GitHub 分模块调研](docs/RESEARCH-GitHub开源模块借鉴调研.md)和[架构基线 v0.2](docs/ARCH-技术选型与系统架构方案.md)。按 §8 已确认的五项决策执行。方案 A 的 TypeScript Monorepo 已启动，当前仅启用模拟生成与模拟发布查证。模型优先 OpenAI 官方，未授权外发或缺密钥默认离线模拟。部署目标为开发机 Docker Compose 环境，使用脱敏样本。
 
-根目录放原件、核心规则和工具入口。[原型目录](docs/prototypes/README.md)存放总体架构、核心流程、交互页面与高清界面图。需求与命令放 docs，历史命令归档于 .claude/commands，Antigravity 项目规则放 .agents/rules。代码目录随获批脚手架确定。文档 UTF-8，标题说明用途，命名采用业务词汇；金额写币种、数量写单位、状态写触发条件，避免缩写掩盖口径。
+根目录放原件、核心规则和工具入口。[原型目录](docs/prototypes/README.md)存放总体架构、核心流程、交互页面与高清界面图。需求与命令放 docs，历史命令归档于 .claude/commands，Antigravity 项目规则放 .agents/rules。`apps/web` 为 Next.js 工作台，`apps/api` 为 NestJS 服务，`apps/worker` 为 BullMQ 中继与消费进程。`packages/contracts` 维护接口与模板，`packages/calculation` 维护十进制公式，`packages/persistence` 管理迁移、种子及共享事务，`packages/ai` 与 `packages/connectors` 仅执行离线模拟。文档 UTF-8，标题说明用途，命名采用业务词汇；金额写币种、数量写单位、状态写触发条件，避免缩写掩盖口径。
 
 集中完成同一任务后，检查受影响的关键正常路径与必要失败边界。复用已有有效结果，无新改动、失败或未解问题时不重复测试。报告实际命令、结果、未验证项。只有新项目在确定方案或编码前检索相似项目，记录链接、能力、维护、许可及实测情况；本项目已有候选初筛，采用前按 PRD 复核。现有工程续修按需查阅。
 
@@ -35,4 +35,4 @@
 | 当前文档与离线原型阶段 | Windows PowerShell 5.1 的 `Get-ChildItem -Force`、`Get-FileHash`、`Test-Path`、`Select-String` | 按手册核对原件、路径及红线 |
 | 当前 Orca 会话 | 手册的 status、worker-start、worker-read、reply 模板 | 带明确范围交接，按唤醒处理 |
 | Antigravity 最终审核门禁 | 亲自通读交付源码与文档，核对行数和哈希，实跑必要只读检查 | 高分辨率逐张目视审核所有交付图片及原型，确认问题闭合后方可向用户交付 |
-| 代码阶段 | lint、typecheck、test、build、formula-test | 待脚手架初始化后绑定；当前没有本地工程脚本 |
+| 代码阶段 | 根目录 `pnpm install` 后运行 `pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm formula-test` | 见手册第四节。Compose 配置可用 `docker compose config --quiet` 检查，部署须另获授权 |
