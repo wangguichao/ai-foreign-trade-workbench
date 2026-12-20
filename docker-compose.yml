@@ -6,6 +6,27 @@ x-services: &services
   REDIS_HOST: redis
   REDIS_PORT: "6379"
   CHANNEL_PUBLISH_MODE: ${CHANNEL_PUBLISH_MODE:-mock}
+  FACEBOOK_GRAPH_BASE_URL: ${FACEBOOK_GRAPH_BASE_URL:-https://graph.facebook.com/v22.0}
+  FACEBOOK_PAGE_ID: ${FACEBOOK_PAGE_ID:-}
+  FACEBOOK_PAGE_ACCESS_TOKEN: ${FACEBOOK_PAGE_ACCESS_TOKEN:-}
+  FACEBOOK_TIMEOUT_MS: ${FACEBOOK_TIMEOUT_MS:-30000}
+  X_API_BASE_URL: ${X_API_BASE_URL:-https://api.x.com}
+  X_UPLOAD_BASE_URL: ${X_UPLOAD_BASE_URL:-https://upload.x.com}
+  X_API_KEY: ${X_API_KEY:-}
+  X_API_SECRET: ${X_API_SECRET:-}
+  X_ACCESS_TOKEN: ${X_ACCESS_TOKEN:-}
+  X_ACCESS_TOKEN_SECRET: ${X_ACCESS_TOKEN_SECRET:-}
+  X_OAUTH2_ACCESS_TOKEN: ${X_OAUTH2_ACCESS_TOKEN:-}
+  X_OAUTH2_CLIENT_ID: ${X_OAUTH2_CLIENT_ID:-}
+  X_OAUTH2_CLIENT_SECRET: ${X_OAUTH2_CLIENT_SECRET:-}
+  X_OAUTH2_REFRESH_TOKEN: ${X_OAUTH2_REFRESH_TOKEN:-}
+  TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+  X_USER_ID: ${X_USER_ID:-}
+  X_TIMEOUT_MS: ${X_TIMEOUT_MS:-30000}
+  S3_ENDPOINT: http://minio:9000
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-ftw-demo}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-demo-local-objects}
+  S3_BUCKET: ${S3_BUCKET:-ftw-private}
 x-ready: &ready
   migrate:
     condition: service_completed_successfully
@@ -61,14 +82,24 @@ services:
       PORT: "3001"
       BIND_HOST: 0.0.0.0
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:18900}
-      S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-ftw-demo}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-demo-local-objects}
-      S3_BUCKET: ${S3_BUCKET:-ftw-private}
       AI_PROVIDER_MODE: ${AI_PROVIDER_MODE:-mock}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_TEXT_MODEL: ${OPENAI_TEXT_MODEL:-}
-      OPENAI_IMAGE_MODEL: ${OPENAI_IMAGE_MODEL:-gpt-image-2.5-sunburst}
+      OPENAI_IMAGE_MODEL: ${OPENAI_IMAGE_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AI_TEXT_BASE_URL: ${AI_TEXT_BASE_URL:-}
+      AI_TEXT_API_KEY: ${AI_TEXT_API_KEY:-}
+      AI_TEXT_MODEL: ${AI_TEXT_MODEL:-}
+      AI_TEXT_TIMEOUT_MS: ${AI_TEXT_TIMEOUT_MS:-60000}
+      AI_IMAGE_BASE_URL: ${AI_IMAGE_BASE_URL:-}
+      AI_IMAGE_API_KEY: ${AI_IMAGE_API_KEY:-}
+      AI_IMAGE_MODEL: ${AI_IMAGE_MODEL:-}
+      AI_IMAGE_QUALITY: ${AI_IMAGE_QUALITY-low}
+      AI_IMAGE_RESPONSE_FORMAT: ${AI_IMAGE_RESPONSE_FORMAT:-b64_json}
+      AI_IMAGE_EDIT_MODE: ${AI_IMAGE_EDIT_MODE:-auto}
+      AI_IMAGE_OUTPUT_FORMAT: ${AI_IMAGE_OUTPUT_FORMAT:-}
+      AI_IMAGE_BACKGROUND: ${AI_IMAGE_BACKGROUND:-}
+      AI_IMAGE_TIMEOUT_MS: ${AI_IMAGE_TIMEOUT_MS:-300000}
       OPENAI_IMAGE_FAST_MODEL: ${OPENAI_IMAGE_FAST_MODEL:-gpt-image-2.5-flare}
     ports:
       - "${PUBLISH_BIND_IP:-127.0.0.1}:${API_PORT:-18901}:3001"
@@ -88,7 +119,10 @@ services:
       dockerfile: apps/worker/Dockerfile
     environment: *services
     restart: on-failure
-    depends_on: *ready
+    depends_on:
+      <<: *ready
+      minio:
+        condition: service_started
   web:
     build:
       context: .

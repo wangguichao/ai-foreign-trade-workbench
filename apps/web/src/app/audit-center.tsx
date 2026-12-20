@@ -6,7 +6,10 @@ import type { Workspace } from './use-workspace'
 
 const actions: Record<string, string> = {
   'rights.review': '素材授权复核',
-  'mock.generate': '生成营销草稿',
+  'mock.generate': '模拟生成营销草稿',
+  'ai.generate': 'AI 生成营销草稿',
+  'ai.visual': 'AI 生成营销配图',
+  'mock.visual': '模拟生成营销配图',
   preflight: '执行发布前预检',
   approve: '负责人确认定稿',
   'publish.queued': '提交发布任务',

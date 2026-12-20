@@ -30,6 +30,10 @@ export function ReleasePanel({ workspace, image }: { workspace: Workspace; image
   const passed = !!report && !report.findings.length
   const locked = !!content?.approval_id
   const manual = content?.action === 'export'
+  const live = workspace.connectors?.mode === 'live'
+  const connected =
+    (content?.channel === 'x' || content?.channel === 'facebook_page') &&
+    workspace.connectors?.[content.channel].ready
   const canCheck = !!content && !locked && access.dispatch && !busy && !!image
   return (
     <div className="stack release">
@@ -161,11 +165,13 @@ export function ReleasePanel({ workspace, image }: { workspace: Workspace; image
                 }
               >
                 <Icon name="send" size={16} />
-                发布到所选渠道
+                {live ? (connected ? '确认公开发布' : '转存本地草稿') : '发布到所选渠道'}
               </button>
               {content && (
                 <small>
-                  仅提交当前的 {channels[content.channel]} 定稿。
+                  {live && !connected
+                    ? '当前渠道未启用，无法外发。'
+                    : '仅提交当前的 ' + channels[content.channel] + ' 定稿。'}
                   {!access.dispatch && '请运营或负责人提交。'}
                 </small>
               )}

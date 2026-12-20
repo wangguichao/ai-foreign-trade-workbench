@@ -81,7 +81,15 @@ export function PublishRecords({ workspace }: { workspace: Workspace }) {
                 <br />
                 回执凭证 · {row.receipt_ref || '暂无'}
                 <br />
-                渠道地址 · {row.external_url || '暂无'}
+                渠道地址 ·{' '}
+                {row.external_url &&
+                /^https:\/\/(www\.facebook\.com|x\.com)\//.test(row.external_url) ? (
+                  <a href={row.external_url} target="_blank" rel="noopener noreferrer">
+                    查看原帖 · {row.external_url}
+                  </a>
+                ) : (
+                  row.external_url || '暂无'
+                )}
               </p>
             </details>
           </article>

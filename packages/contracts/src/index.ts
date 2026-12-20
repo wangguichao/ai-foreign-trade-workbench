@@ -88,7 +88,9 @@ export const IndustryPack = z
     schema: z.array(Field),
     glossary: z.record(text, text),
     banned_terms: z.array(text),
-    checks: z.array(z.object({ code: id, trigger: text, severity: z.literal('block'), owner: text })),
+    checks: z.array(
+      z.object({ code: id, trigger: text, severity: z.literal('block'), owner: text }),
+    ),
     prompts: z.record(id, text),
     effective_from: z.iso.datetime(),
   })
@@ -144,6 +146,47 @@ export const Draft = z.strictObject({
   locale: z.literal('en'),
   campaign_id: id,
 })
+export const Quality = z.enum(['low', 'medium', 'high', 'auto'])
+export const ImageSize = z.enum(['1024x1024', '1536x1024', '1280x720', '832x1040', 'auto'])
+export const EditMode = z.enum([
+  'auto',
+  'multipart_single',
+  'multipart_array',
+  'json_images',
+  'chat_completions',
+])
+export const VisualRequest = z.strictObject({
+  product_version_id: id,
+  pack_version_id: id,
+  reference_asset_ids: z
+    .array(id)
+    .max(8)
+    .refine((ids) => new Set(ids).size === ids.length),
+  channel: Channel,
+  size: ImageSize,
+  quality: Quality.optional(),
+  style_note: z.string().trim().max(180).optional(),
+})
+export type VisualRequest = z.infer<typeof VisualRequest>
+const engine = z.object({ ready: z.boolean(), host: z.string().nullable(), model: text.nullable() })
+export const AIStatus = z.object({
+  mode: z.enum(['mock', 'live']),
+  text: engine,
+  image: engine.extend({ quality: Quality.nullable(), edit_mode: EditMode }),
+})
+export const aiErrors = {
+  ai_config: 'AI 接口配置有误，请联系管理员',
+  ai_auth: 'AI 接口认证失败，请核对授权',
+  ai_rate: 'AI 请求已限流或额度不足，请核对后再试',
+  ai_gateway: 'AI 服务暂时不可用，请先核对调用记录',
+  ai_rejected: 'AI 接口拒绝请求，请核对模型和参数',
+  ai_timeout: 'AI 请求超时，请先核对调用记录，避免重复计费',
+  ai_network: 'AI 网络连接异常，请先核对调用记录',
+  ai_invalid: 'AI 返回格式或内容不合规，未采用该结果',
+  ai_url: '已拦截不安全的图片地址',
+  ai_size: 'AI 返回内容过大',
+  ai_sensitive: '风格说明含敏感信息，请移除后再试',
+}
 export const Preflight = z.strictObject({ translation_verified: z.boolean() })
 export const Approval = z.strictObject({
   report_id: id,
@@ -160,6 +203,7 @@ export const Publish = z.strictObject({
   approval_id: id,
   scenario: Scenario,
 })
+export const PublishRequest = Publish.extend({ expected_mode: z.enum(['mock', 'live']).optional() })
 export const ErrorBody = z.object({
   request_id: id,
   code: z.string(),
@@ -241,6 +285,7 @@ export const Product = ProductInput.extend({
 }).strip()
 export type Product = z.infer<typeof Product>
 export const Media = z.object({
+  kind: z.enum(['original', 'derived']),
   version_id: id,
   sha256: id,
   mime: text,
@@ -314,6 +359,12 @@ export const Audit = z.object({
 export const page = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), next_cursor: z.string().nullable() })
 export const Responses = {
+  connectorStatus: z.strictObject({
+    mode: z.enum(['mock', 'live']),
+    facebook_page: z.strictObject({ ready: z.boolean() }),
+    x: z.strictObject({ ready: z.boolean(), auth_mode: z.enum(['oauth1', 'oauth2']).nullable() }),
+    wordpress: z.strictObject({ ready: z.literal(false) }),
+  }),
   preview: z.string(),
   health: z.object({ status: text, postgres: z.boolean(), redis: z.boolean() }),
   packs: page(IndustryPack),
@@ -322,6 +373,8 @@ export const Responses = {
   products: page(Product),
   media: page(Media),
   asset: Media,
+  visual: Media,
+  aiStatus: AIStatus,
   drafts: z.object({ draft_version_id: id, contents: z.array(Content) }),
   content: Content,
   report: Report,

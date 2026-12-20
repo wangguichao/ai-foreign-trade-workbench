@@ -1,5 +1,14 @@
-import { type Draft, type Approval, type Content, type Data, packId, tracking } from '@ftw/contracts'
-import { sanitize, generate, checkCopy, settings } from '@ftw/ai'
+import {
+  type Draft,
+  type VisualRequest,
+  type Approval,
+  type Content,
+  type Data,
+  packId,
+  tracking,
+} from '@ftw/contracts'
+export { aiStatus, AiError, generateImage, type ImageInput } from '@ftw/ai'
+import { sanitize, generateText, checkCopy, aiStatus } from '@ftw/ai'
 import { hash, requireThat, Session, uid } from './db'
 import { current, asset, packs, reset } from './catalog'
 type DraftBody = ReturnType<typeof Draft.parse>
@@ -65,23 +74,75 @@ function digest(
     c.tracking_url,
   ])
 }
-export async function drafts(s: Session, input: DraftBody) {
-  const {
-    product_version_id,
-    pack_version_id,
-    market,
-    locale,
-    campaign_id,
-    channels,
-    asset_version_ids,
-  } = input
-  const { product, pack } = await snapshot(s, product_version_id)
+async function verifiedSnapshot(
+  s: Session,
+  input: Pick<DraftBody, 'product_version_id' | 'pack_version_id'>,
+) {
+  const { product, pack } = await snapshot(s, input.product_version_id)
   requireThat(
-    product.version_id === product_version_id && pack_version_id === product.pack_version_id,
+    product.version_id === input.product_version_id &&
+      pack &&
+      product.pack_version_id === input.pack_version_id,
     409,
     'stale_product',
   )
-  for (const id of asset_version_ids) await asset(s, id)
+  return { product, pack }
+}
+export async function visualSources(s: Session, input: VisualRequest) {
+  const { product, pack } = await verifiedSnapshot(s, input)
+  const references = []
+  const external = aiStatus().image.ready
+  for (const id of input.reference_asset_ids) {
+    const a = await asset(s, id)
+    // This studio currently targets the US market. Never transmit unreviewed pixels.
+    if (external)
+      requireThat(
+        a.rights_status === 'approved' &&
+          a.channels.includes(input.channel) &&
+          a.regions.includes('us'),
+        422,
+        'media_rights',
+      )
+    references.push({ object_ref: a.object_ref, sha256: a.sha256 })
+  }
+  return { facts: sanitize(product.facts, pack), references }
+}
+async function draftSources(s: Session, input: DraftBody) {
+  const state = await verifiedSnapshot(s, input)
+  for (const id of input.asset_version_ids) await asset(s, id)
+  for (const channel of input.channels)
+    await s.one('SELECT account_id FROM connector_accounts WHERE @s AND channel=?', channel)
+  return state
+}
+export async function prepareDrafts(s: Session, input: DraftBody) {
+  const { product, pack } = await draftSources(s, input)
+  const context = sanitize(product.facts, pack)
+  return async () => {
+    const generated = await Promise.all(
+      input.channels.map(async (channel) => {
+        const version_id = uid()
+        const result = await generateText(pack, [
+          context,
+          channel,
+          product.product_id,
+          version_id,
+          input.asset_version_ids,
+          input.campaign_id,
+        ])
+        return { channel, version_id, ...result }
+      }),
+    )
+    return { write: (writer: Session) => saveDrafts(writer, input, generated) }
+  }
+}
+type Generated = Awaited<ReturnType<typeof generateText>> & {
+  channel: Content['channel']
+  version_id: string
+}
+async function saveDrafts(s: Session, input: DraftBody, generated: Generated[]) {
+  const { product_version_id, pack_version_id, market, locale, campaign_id, asset_version_ids } =
+    input
+  const { product, pack } = await draftSources(s, input)
   const context = sanitize(product.facts, pack)
   const evidence_map = context.map((v) => ({ ...v, source_ref: product.facts[v.key].source_ref }))
   const draft_version_id = uid()
@@ -95,26 +156,17 @@ export async function drafts(s: Session, input: DraftBody) {
     campaign_id,
     owner_id: s.actor.role,
     generation_id: uid(),
-    model_ref: settings().mode,
+    model_ref: generated[0].model,
     prompt_version: pack.version_no,
     evidence_map: JSON.stringify(evidence_map),
   })
   for (const [position, media_version_id] of asset_version_ids.entries())
     await s.insert('draft_assets', { draft_version_id, position, media_version_id })
   const contents = []
-  for (const channel of channels) {
+  for (const { channel, version_id, payload, visual } of generated) {
     const account = await s.one<{ account_id: string }>(
       'SELECT account_id FROM connector_accounts WHERE @s AND channel=?',
       channel,
-    )
-    const version_id = uid()
-    const generated = generate(
-      context,
-      channel,
-      product.product_id,
-      version_id,
-      asset_version_ids,
-      campaign_id,
     )
     const action = ['wordpress', 'facebook_page', 'x'].includes(channel)
       ? ('publish' as const)
@@ -129,8 +181,9 @@ export async function drafts(s: Session, input: DraftBody) {
       account_id: account.account_id,
       action,
       target_type: channel,
-      ...generated,
-      tracking_url: generated.payload.tracking_url,
+      payload,
+      visual,
+      tracking_url: payload.tracking_url,
     }
     const previous = await s.rows<{ version_id: string }>(
       'SELECT version_id FROM content_versions WHERE @s AND product_version_id=? AND channel=?',
@@ -141,7 +194,9 @@ export async function drafts(s: Session, input: DraftBody) {
     await s.insert('content_versions', { ...row, payload_hash: digest({ ...row, market }) })
     contents.push(await content(s, version_id))
   }
-  await s.audit('mock.generate', draft_version_id)
+  await s.audit(generated[0].live ? 'ai.generate' : 'mock.generate', draft_version_id, 'ok', {
+    evidence_ref: JSON.stringify(generated.map(({ channel, usage }) => ({ channel, usage }))),
+  })
   return { draft_version_id, contents }
 }
 type Loaded = Awaited<ReturnType<typeof content>>
@@ -165,7 +220,12 @@ async function findings(s: Session, c: Loaded, translated: boolean) {
   for (const task of product.tasks)
     block('missing_fact', task.field_key, task.owner_id, '补齐已核实依据')
   if (!translated) block('translation_unverified', 'translation', '负责人', '核对译文与依据')
-  for (const code of checkCopy(pack, product.shared_banned_terms, c.payload, product.flags.aftermarket))
+  for (const code of checkCopy(
+    pack,
+    product.shared_banned_terms,
+    c.payload,
+    product.flags.aftermarket,
+  ))
     block(code, 'payload')
   if (
     pack.pack_code === 'auto' &&

@@ -1,6 +1,8 @@
 export * from './db'
+export * from './oauth-store'
 export * from './catalog'
 export * from './marketing'
 export * from './publish'
+export { connectorStatus, createConnector } from '@ftw/connectors'
 export * from './seed'
 export * from './migrate'

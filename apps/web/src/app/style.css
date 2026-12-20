@@ -484,6 +484,21 @@ main {
   padding: 6px 8px;
   font-weight: 500;
 }
+.visual {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.visual > .stack {
+  margin-top: 12px;
+  gap: 9px;
+}
+.visual select, .visual label, .visual input {
+  min-width: 0;
+  width: 100%;
+}
+.visual small, .drawer .note {
+  overflow-wrap: anywhere;
+}
 .channel-group {
   display: grid;
   gap: 8px;

@@ -1,13 +1,25 @@
 import { Queue, Worker } from 'bullmq'
-import { database, delivered, due, processJob, type JobRef } from '@ftw/persistence'
+import {
+  database,
+  delivered,
+  due,
+  oauthTokenStore,
+  processJob,
+  type JobRef,
+} from '@ftw/persistence'
+import { privateMedia } from './media'
 const db = database()
+const options =
+  process.env.CHANNEL_PUBLISH_MODE === 'live'
+    ? { ...privateMedia(), tokenStore: oauthTokenStore(db) }
+    : {}
 const connection = {
   host: process.env.REDIS_HOST || 'localhost',
   port: Number(process.env.REDIS_PORT || 6379),
 }
 const name = 'ftw-publish'
 const queue = new Queue<JobRef>(name, { connection })
-const worker = new Worker<JobRef>(name, (job) => processJob(db, job.data), {
+const worker = new Worker<JobRef>(name, (job) => processJob(db, job.data, options), {
   connection,
   concurrency: 2,
   limiter: { max: 4, duration: 1000 },

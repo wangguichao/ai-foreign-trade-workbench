@@ -22,9 +22,10 @@ import {
   Revision,
   ProductInput,
   Draft,
+  VisualRequest,
   Preflight,
   Approval,
-  Publish,
+  PublishRequest,
   Review,
   ErrorBody,
 } from '@ftw/contracts'
@@ -43,7 +44,12 @@ import {
   asset,
   review,
   content,
-  drafts,
+  prepareDrafts,
+  aiStatus,
+  connectorStatus,
+  storedConnectorStatus,
+  AiError,
+  user,
   preflight,
   approve,
   publish,
@@ -51,7 +57,7 @@ import {
   attempts,
   reconcile,
 } from '@ftw/persistence'
-import { upload, type Upload, type Storage } from './storage'
+import { prepareVisual, upload, type Upload, type Storage } from './storage'
 export type Dependencies = { db: Database; redis: () => Promise<boolean>; storage: Storage }
 function identity(r: Request) {
   const role = Role.options.find((v) => encodeURIComponent(v) === r.header('x-demo-role'))
@@ -62,11 +68,25 @@ function identity(r: Request) {
     allowed:
       !!role &&
       Object.entries(scope).every(
-        ([k, v]) => !r.header('x-' + k.replace('_', '-')) || r.header('x-' + k.replace('_', '-')) === v,
+        ([k, v]) =>
+          !r.header('x-' + k.replace('_', '-')) || r.header('x-' + k.replace('_', '-')) === v,
       ),
   }
 }
 function failure(e: unknown) {
+  if (e instanceof AiError)
+    return new Fault(
+      e.code === 'ai_sensitive'
+        ? 422
+        : e.code === 'ai_timeout'
+          ? 504
+          : e.code === 'ai_rate'
+            ? 429
+            : 502,
+      e.code,
+      null,
+      '管理员',
+    )
   if (e instanceof Fault) return e
   if (e instanceof z.ZodError)
     return new Fault(422, 'validation', e.issues[0]?.path.join('.') || null, '资料员')
@@ -83,28 +103,49 @@ class Rejected extends Error {
     super()
   }
 }
+type Work = (s: Session) => Promise<unknown>
+type Prepared = { write: Work; discard?: () => Promise<void> }
+type Staged = { prepare: (reader: Session) => Promise<() => Promise<Prepared>> }
 @Controller('v1')
 class Api {
   constructor(@Inject('deps') private deps: Dependencies) {}
-  private async run(
-    r: Request,
-    action: string,
-    schema: z.ZodType,
-    work: (s: Session) => Promise<unknown>,
-  ) {
+  private async run(r: Request, action: string, schema: z.ZodType, work: Work | Staged) {
     const { actor, allowed } = identity(r)
     const db = this.deps.db
+    let discard: Prepared['discard']
     try {
+      let write: Work
+      if (typeof work === 'function') write = work
+      else {
+        const generate = await db.transaction(async (sql) => {
+          await sql.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+          const reader = new Session(sql, actor)
+          requireThat(allowed && actor.role === '运营', 403, 'scope_denied')
+          await reader.one(
+            'SELECT 1 FROM role_grants WHERE @s AND user_id=? AND role_id=? AND action=?',
+            user(actor.role),
+            actor.role,
+            action,
+          )
+          return work.prepare(reader)
+        })
+        const prepared = await generate()
+        write = prepared.write
+        discard = prepared.discard
+      }
       return await db.transaction(async (sql) => {
         const s = new Session(sql, actor)
         requireThat(allowed && (await s.permitted(action)), 403, 'scope_denied')
         if (r.method === 'POST') await s.lock()
-        const data = await work(s)
+        const data = await write(s)
         const parsed = schema.safeParse(JSON.parse(JSON.stringify(data)))
         if (!parsed.success) throw new Fault(500, 'response_contract')
+        // From here COMMIT may already have reached the database. Never delete on uncertain commit.
+        discard = undefined
         return { request_id: actor.request, data: parsed.data }
       })
     } catch (e) {
+      await discard?.()
       const f = failure(e)
       await db.transaction((sql) =>
         new Session(sql, actor).audit(action, null, 'denied', { reason_code: f.code }),
@@ -124,7 +165,11 @@ class Api {
     ])
     return {
       request_id: uid(),
-      data: Responses.health.parse({ status: postgres && redis ? 'ok' : 'degraded', postgres, redis }),
+      data: Responses.health.parse({
+        status: postgres && redis ? 'ok' : 'degraded',
+        postgres,
+        redis,
+      }),
     }
   }
   @Get('industry-packs') packs(@Req() r: Request) {
@@ -150,11 +195,16 @@ class Api {
         r.query.cursor as string,
         'product_id',
       )
-      return { ...list, items: await Promise.all(list.items.map((row) => current(s, row.product_id))) }
+      return {
+        ...list,
+        items: await Promise.all(list.items.map((row) => current(s, row.product_id))),
+      }
     })
   }
   @Post('products') create(@Req() r: Request) {
-    return this.run(r, 'catalog', Responses.product, (s) => saveProduct(s, ProductInput.parse(r.body)))
+    return this.run(r, 'catalog', Responses.product, (s) =>
+      saveProduct(s, ProductInput.parse(r.body)),
+    )
   }
   @Post('products/:id/versions') version(@Req() r: Request) {
     return this.run(r, 'catalog', Responses.product, (s) => {
@@ -184,8 +234,21 @@ class Api {
       review(s, String(r.params.id), Review.parse(r.body)),
     )
   }
+  @Get('ai/status') status(@Req() r: Request) {
+    return this.run(r, 'read', Responses.aiStatus, async () => aiStatus())
+  }
+  @Get('connectors/status') channels(@Req() r: Request) {
+    return this.run(r, 'read', Responses.connectorStatus, (s) => storedConnectorStatus(s.sql))
+  }
+  @Post('visuals') visuals(@Req() r: Request) {
+    return this.run(r, 'generate', Responses.visual, {
+      prepare: (s) => prepareVisual(s, this.deps.storage, VisualRequest.parse(r.body)),
+    })
+  }
   @Post('drafts') drafts(@Req() r: Request) {
-    return this.run(r, 'generate', Responses.drafts, (s) => drafts(s, Draft.parse(r.body)))
+    return this.run(r, 'generate', Responses.drafts, {
+      prepare: (s) => prepareDrafts(s, Draft.parse(r.body)),
+    })
   }
   @Get('contents/:id') content(@Req() r: Request) {
     return this.run(r, 'read', Responses.content, (s) => content(s, String(r.params.id)))
@@ -201,9 +264,16 @@ class Api {
     )
   }
   @Post('publish-attempts') @HttpCode(202) publish(@Req() r: Request) {
-    return this.run(r, 'publish', Responses.attempt, (s) =>
-      publish(s, Publish.parse(r.body), r.header('Idempotency-Key') || ''),
-    )
+    return this.run(r, 'publish', Responses.attempt, (s) => {
+      const { expected_mode, ...input } = PublishRequest.parse(r.body)
+      const mode = connectorStatus().mode
+      requireThat(
+        (expected_mode ?? 'mock') === mode && (mode === 'mock' || input.scenario === 'ok'),
+        409,
+        'publish_mode_changed',
+      )
+      return publish(s, input, r.header('Idempotency-Key') || '')
+    })
   }
   @Get('publish-attempts') attempts(@Req() r: Request) {
     return this.run(r, 'read', Responses.attempts, async (s) =>

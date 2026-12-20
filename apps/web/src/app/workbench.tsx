@@ -120,7 +120,12 @@ function Shell({
               <Icon name="user" size={16} />
               示例出口店 · {role}
             </span>
-            <small>脱敏模拟环境</small>
+            {workspace.connectors && (
+              <small>
+                {workspace.ai?.mode === 'live' ? '实时 AI' : '模拟 AI'} ·{' '}
+                {workspace.connectors.mode === 'live' ? '实时发布' : '模拟发布'}
+              </small>
+            )}
             <button
               className="quiet"
               aria-expanded={demo}

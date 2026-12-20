@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Facts } from '@ftw/contracts'
+import { ImageSize, Quality, Channel, type VisualRequest, type Facts } from '@ftw/contracts'
 import { Icon } from './icons'
 import { channels, direct, manual, industries, fieldName } from './labels'
 import type { Workspace } from './use-workspace'
@@ -98,6 +98,7 @@ export function MarketingStudio({ workspace }: { workspace: Workspace }) {
             <Icon name="arrow" size={15} />
           </button>
           <MediaPicker workspace={workspace} image={image} />
+          <VisualPanel workspace={workspace} ready={!!image} />
           {preview.failed && preview.id === selection.assetId && (
             <small role="alert">主图读取失败，请重新选择或刷新页面。</small>
           )}
@@ -140,6 +141,10 @@ export function MarketingStudio({ workspace }: { workspace: Workspace }) {
             <Icon name="studio" />
             生成多渠道营销草稿
           </button>
+          <small>
+            {workspace.ai?.text.ready ? '实时文案按渠道调用，可能计费。' : '文案使用离线模拟。'}
+            生成草稿不会调用生图接口。
+          </small>
           {!access.operator && <small>由运营生成草稿，可在「演示调试」切换岗位。</small>}
         </section>
       </div>
@@ -150,6 +155,88 @@ export function MarketingStudio({ workspace }: { workspace: Workspace }) {
         image={image}
       />
     </div>
+  )
+}
+
+function VisualPanel({ workspace, ready }: { workspace: Workspace; ready: boolean }) {
+  const { selection, media, ai, draw, drawing, busy, access, product } = workspace
+  const [size, setSize] = useState<VisualRequest['size']>('1024x1024')
+  const [quality, setQuality] = useState<VisualRequest['quality']>('low')
+  const [style, setStyle] = useState('')
+  const [target, setTarget] = useState<Channel>()
+  const channel = target && selection.channels.includes(target) ? target : selection.channels[0]
+  const live = ai?.image.ready
+  const needsReview = live && media?.rights_status !== 'approved'
+  return (
+    <details className="visual">
+      <summary>AI 生成营销配图</summary>
+      <div className="stack">
+        <small>
+          {live
+            ? '实时生图会发送已授权的脱敏图片，请先核对画面无个人信息。'
+            : '离线模拟 · 仅演示排版，不收取费用。'}
+        </small>
+        <label>
+          目标渠道
+          <select
+            disabled={busy}
+            value={channel ?? ''}
+            onChange={(e) => setTarget(Channel.parse(e.target.value))}
+          >
+            {!channel && <option value="">请先选择发布渠道</option>}
+            {selection.channels.map((c) => (
+              <option value={c} key={c}>
+                {channels[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          画幅
+          <select
+            disabled={busy}
+            value={size}
+            onChange={(e) => setSize(ImageSize.parse(e.target.value))}
+          >
+            <option value="1024x1024">1:1 专页方图 (1024×1024)</option>
+            <option value="1536x1024">3:2 横版展示 (1536×1024)</option>
+            <option value="1280x720">16:9 X 宽图 (1280×720)</option>
+            <option value="auto">跟随参考图 (auto)</option>
+          </select>
+        </label>
+        <label>
+          画质
+          <select
+            disabled={busy}
+            value={quality}
+            onChange={(e) => setQuality(Quality.parse(e.target.value))}
+          >
+            <option value="low">经济省费 (low)</option>
+            <option value="medium">标准 (medium)</option>
+            <option value="auto">自动 (auto)</option>
+          </select>
+        </label>
+        <small>实时生成每次仅出一张。标准和自动档费用可能显著高于经济档。</small>
+        <label>
+          画面风格（选填）
+          <input
+            disabled={busy}
+            maxLength={180}
+            value={style}
+            onChange={(e) => setStyle(e.target.value)}
+            placeholder="洁净工业棚拍白底，突出金属质感"
+          />
+        </label>
+        <button
+          disabled={!ready || !product || !channel || busy || !access.operator || needsReview}
+          onClick={() => draw({ size, quality, channel, style_note: style.trim() || undefined })}
+        >
+          {drawing ? '正在生成，请勿重复提交…' : '基于当前主图生成配图'}
+        </button>
+        {needsReview && <small>实时生图需先由负责人确认主图授权。</small>}
+        {!access.operator && <small>仅运营可生成配图。</small>}
+      </div>
+    </details>
   )
 }
 
@@ -211,7 +298,8 @@ function MediaPicker({ workspace, image }: { workspace: Workspace; image: string
                 }}
               >
                 <span>
-                  主图 #{assets.length - index} · {item.width_px}×{item.height_px}
+                  {item.kind === 'derived' ? 'AI 生成' : '主图'} #{assets.length - index} ·{' '}
+                  {item.width_px}×{item.height_px}
                 </span>
                 <span className={'badge ' + (item.rights_status === 'approved' ? 'ok' : 'warn')}>
                   {item.rights_status === 'approved'

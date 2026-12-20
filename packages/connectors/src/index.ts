@@ -1,44 +1,38 @@
-import type { Channel, Scenario } from '@ftw/contracts'
-export type Target = {
-  attempt_id: string
-  account_id: string
-  channel: Channel
-  payload_hash: string
-  tracking_url: string
-  action: string
-  scenario: Scenario
+import type { Connector, Remote, OAuthTokenStore } from './types'
+import type { Channel } from '@ftw/contracts'
+import { mock } from './mock'
+import { facebookConfig, xConfig, type Env } from './config'
+import { facebookPage } from './facebook-page'
+import { xConnector } from './x'
+export type { Target, Receipt, Connector, Remote, OAuthTokenStore, OAuthTokens } from './types'
+export { mock } from './mock'
+export { connectorStatus, destinationDigest, xOAuthFingerprint, xConfig } from './config'
+
+export function socialChannels(env: Env, tokenStore?: OAuthTokenStore) {
+  const live = env.CHANNEL_PUBLISH_MODE === 'live'
+  return {
+    facebook_page: facebookPage(live ? facebookConfig(env) : null),
+    x: xConnector(live ? xConfig(env) : null, tokenStore),
+  }
 }
-export type Receipt = Target & { external_post_id: string; external_url: string; receipt_ref: string }
-export interface Remote {
-  write(r: Receipt): Promise<void>
-  read(id: string): Promise<Receipt | null>
-}
-export interface Connector {
-  capabilities(channel: Channel): { publish: boolean; lookup: boolean }
-  submit(target: Target): Promise<Receipt | 'timeout' | 'unauthorized'>
-  lookup(target: Target): Promise<Receipt | null>
-}
-export function mock(remote: Remote, mode = process.env.CHANNEL_PUBLISH_MODE || 'mock'): Connector {
-  if (mode !== 'mock') throw Error('mock_only')
+export function createConnector(
+  remote: Remote,
+  env: Env = process.env,
+  tokenStore?: OAuthTokenStore,
+): Connector {
+  if (env.CHANNEL_PUBLISH_MODE !== 'live') return mock(remote, 'mock')
+  const channels = socialChannels(env, tokenStore)
+  const route = (channel: Channel) =>
+    channel === 'x' || channel === 'facebook_page' ? channels[channel] : null
   return {
     capabilities(channel) {
-      const enabled = ['wordpress', 'facebook_page', 'x'].includes(channel)
-      return { publish: enabled, lookup: enabled }
+      return route(channel)?.capabilities(channel) ?? { publish: false, lookup: false }
     },
-    async submit(t) {
-      if (!this.capabilities(t.channel).publish || t.scenario === 'unauthorized') return 'unauthorized'
-      const receipt = {
-        ...t,
-        external_post_id: '000-' + t.attempt_id,
-        external_url: 'https://example.invalid/mock/' + t.attempt_id,
-        receipt_ref: 'mock-' + t.attempt_id,
-      }
-      await remote.write(receipt)
-      return t.scenario === 'timeout_then_reconcile' ? 'timeout' : receipt
+    async submit(t, afterUpload) {
+      return route(t.channel)?.submit(t, afterUpload) ?? 'unauthorized'
     },
     async lookup(t) {
-      if (!this.capabilities(t.channel).lookup) return null
-      return remote.read(t.attempt_id)
+      return route(t.channel)?.lookup(t) ?? null
     },
   }
 }

@@ -8,9 +8,10 @@ import {
   type Role,
   type Scenario,
   type Pack,
+  type VisualRequest,
 } from '@ftw/contracts'
 import { approvalBody, createApi, errorText, type Space } from './api'
-import { direct, permissions } from './labels'
+import { permissions } from './labels'
 import { useAttempts } from './use-attempts'
 
 export type Page = 'studio' | 'products' | 'records' | 'audit'
@@ -25,7 +26,7 @@ export type Selection = {
 export const initialSelection: Selection = {
   productId: '',
   assetId: '',
-  channels: direct,
+  channels: ['facebook_page', 'x'],
   scenario: 'ok',
   versions: [],
   index: 0,
@@ -36,6 +37,9 @@ type Input = { port: string; role: Role; space: Space; initial: Selection; start
 export function useWorkspace({ port, role, space, initial, start }: Input) {
   const api = useMemo(() => createApi(port, space, role), [port, space, role])
   const [page, setPage] = useState<Page>(start)
+  const [ai, setAi] = useState<Data<'aiStatus'>>()
+  const [connectors, setConnectors] = useState<Data<'connectorStatus'>>()
+  const [drawing, setDrawing] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [packs, setPacks] = useState<Pack[]>([])
   const [assets, setAssets] = useState<Data<'media'>['items']>([])
@@ -64,10 +68,12 @@ export function useWorkspace({ port, role, space, initial, start }: Input) {
     if (role === '财务') return
     let active = true
     async function load() {
-      const [catalog, templates, images, drafts] = await Promise.all([
+      const [catalog, templates, images, status, channelsStatus, drafts] = await Promise.all([
         api('products', 'products'),
         api('industry-packs', 'packs'),
         api('media', 'media'),
+        api('ai/status', 'aiStatus'),
+        api('connectors/status', 'connectorStatus'),
         Promise.all(initial.versions.map((version) => api('contents/' + version, 'content'))),
       ])
       while (active && catalog.next_cursor) {
@@ -91,6 +97,8 @@ export function useWorkspace({ port, role, space, initial, start }: Input) {
           draft.payload.images[0] === image?.version_id,
       )
       setProducts(catalog.items)
+      setAi(status)
+      setConnectors(channelsStatus)
       setAssets(images.items)
       setPacks(templates.items)
       setSelection({
@@ -184,6 +192,25 @@ export function useWorkspace({ port, role, space, initial, start }: Input) {
       setContents(contents.map((item) => ({ ...item, approval_id: null, report: null })))
     }, '授权已更新，请逐渠道重新预检。')
   }
+  function draw(options: Pick<VisualRequest, 'size' | 'quality' | 'style_note' | 'channel'>) {
+    if (!product || !media || !access.operator) return
+    return run(async () => {
+      setDrawing(true)
+      try {
+        const result = await api('visuals', 'visual', {
+          ...options,
+          product_version_id: product.version_id,
+          pack_version_id: product.pack_version_id,
+          reference_asset_ids: [assetId],
+        })
+        setAssets([result, ...assets])
+        reset({ assetId: result.version_id })
+        document.getElementById('preview')?.scrollIntoView({ block: 'nearest' })
+      } finally {
+        setDrawing(false)
+      }
+    }, '已选中新配图，请负责人核对商品细节和素材授权。')
+  }
   function generate() {
     if (!product || !media || !channels.length) return
     return run(async () => {
@@ -234,7 +261,8 @@ export function useWorkspace({ port, role, space, initial, start }: Input) {
         connector_account_id: content.account_id,
         action: content.action,
         approval_id: content.approval_id,
-        scenario: attempt?.scenario ?? scenario,
+        expected_mode: connectors?.mode,
+        scenario: connectors?.mode === 'live' ? 'ok' : (attempt?.scenario ?? scenario),
       },
       'demo-' + content.version_id,
     )
@@ -267,6 +295,10 @@ export function useWorkspace({ port, role, space, initial, start }: Input) {
     save,
     upload,
     review,
+    ai,
+    connectors,
+    draw,
+    drawing,
     generate,
     check,
     publish,

@@ -15,6 +15,8 @@ export function DemoDrawer({
   close: () => void
 }) {
   const { role, api, scenario, setScenario, content, attempt, publish, access } = workspace
+  const { connectors } = workspace
+  const mock = connectors?.mode === 'mock'
   const dialog = useRef<HTMLDialogElement>(null)
   const [result, setResult] = useState('')
   const [running, setRunning] = useState(false)
@@ -72,9 +74,29 @@ export function DemoDrawer({
             <Icon name="close" />
           </button>
         </div>
-        <p className="note warn">
-          本面板仅用于当前脱敏模拟环境的流程演示与测试验收。切换岗位会丢弃未保存的表单。
-        </p>
+        <p className="note warn">切换岗位会丢弃未保存的表单。实时发布模式下禁用提交演练。</p>
+        {workspace.ai && (
+          <div className="note stack">
+            <b>AI 引擎</b>
+            <small>
+              文案 · {workspace.ai.text.ready ? '实时 ' + workspace.ai.text.model : '离线模拟'}
+            </small>
+            <small>
+              生图 · {workspace.ai.image.ready ? '实时 ' + workspace.ai.image.model : '离线模拟'}
+            </small>
+          </div>
+        )}
+        {connectors && (
+          <div className="note stack">
+            <b>渠道连接状态</b>
+            <small>
+              Facebook 专页 · {mock ? '模拟' : connectors.facebook_page.ready ? '已连接' : '未配置'}
+            </small>
+            <small>X · {mock ? '模拟' : connectors.x.ready ? '已连接' : '未配置'}</small>
+            <small>WordPress · {mock ? '模拟' : '暂缓实测'}</small>
+            {!mock && <small>已连接仅表示配置齐全，实际权限需通过渠道核实。</small>}
+          </div>
+        )}
         <h3>演示身份切换</h3>
         {(Object.keys(roles) as Role[]).map((value) => (
           <button
@@ -92,7 +114,7 @@ export function DemoDrawer({
           模拟渠道返回场景
           <select
             value={scenario}
-            disabled={running}
+            disabled={running || !mock}
             onChange={(event) => setScenario(Scenario.parse(event.target.value))}
           >
             {Scenario.options.map((value) => (
@@ -106,7 +128,11 @@ export function DemoDrawer({
         <h3>验收演练</h3>
         <button
           disabled={
-            running || !content?.approval_id || content.action !== 'publish' || !access.dispatch
+            !mock ||
+            running ||
+            !content?.approval_id ||
+            content.action !== 'publish' ||
+            !access.dispatch
           }
           onClick={() => void test(true)}
         >

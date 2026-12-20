@@ -10,9 +10,9 @@ import {
 } from '@ftw/contracts'
 import { requireThat, Session, uid, Fault } from './db'
 export async function packs(s: Session) {
-  return (await s.rows('SELECT definition FROM industry_pack_versions WHERE @e ORDER BY pack_code')).map(
-    (r) => IndustryPack.parse(r.definition),
-  )
+  return (
+    await s.rows('SELECT definition FROM industry_pack_versions WHERE @e ORDER BY pack_code')
+  ).map((r) => IndustryPack.parse(r.definition))
 }
 export async function current(s: Session, product: string) {
   const head = await s.one<Product>(
@@ -76,7 +76,11 @@ export async function saveProduct(
   }
   partitions[pack_version_id] = facts
   if (!old)
-    await s.insert('products', { sku: input.sku, product_id, current_version_id: version_id }, 'entity')
+    await s.insert(
+      'products',
+      { sku: input.sku, product_id, current_version_id: version_id },
+      'entity',
+    )
   await s.insert(
     'product_versions',
     {
@@ -187,12 +191,34 @@ export type Asset = ReturnType<typeof Media.parse> & {
   object_ref: string
   channels: string[]
   regions: string[]
+  parents: string[]
 }
 export async function assets(s: Session) {
-  return s.rows<Asset>(`SELECT m.*, r.channels,r.regions,CASE WHEN r.decision IS NULL THEN 'pending_review'
+  const rows =
+    await s.rows<Asset>(`SELECT m.*, ARRAY(SELECT parent_version_id FROM media_parents WHERE @e AND media_version_id=m.version_id) AS parents,r.channels,r.regions,CASE WHEN r.decision IS NULL THEN 'pending_review'
 WHEN r.decision='revoked' THEN 'revoked' WHEN r.valid_to<=clock_timestamp() THEN 'expired'
 WHEN r.valid_from>clock_timestamp() THEN 'pending_review' ELSE 'approved' END AS rights_status
 FROM media_versions m LEFT JOIN LATERAL (SELECT * FROM rights_reviews WHERE @e AND media_version_id=m.version_id ORDER BY created_at DESC LIMIT 1) r ON true WHERE @e.m ORDER BY m.created_at DESC`)
+  // Parent versions must already exist. Resolve each ancestor once, including revocation and expiry.
+  const byId = new Map(rows.map((row) => [row.version_id, row]))
+  const resolved = new Set<string>()
+  function resolve(a: Asset) {
+    if (resolved.has(a.version_id)) return
+    resolved.add(a.version_id)
+    if (a.rights_status !== 'approved') return
+    for (const id of a.parents) {
+      const parent = byId.get(id)
+      if (parent) resolve(parent)
+      if (!parent || parent.rights_status !== 'approved') {
+        a.rights_status = parent?.rights_status ?? 'pending_review'
+        return
+      }
+      a.channels = a.channels.filter((c) => parent.channels.includes(c))
+      a.regions = a.regions.filter((r) => parent.regions.includes(r))
+    }
+  }
+  rows.forEach(resolve)
+  return rows
 }
 export async function asset(s: Session, id: string) {
   const a = (await assets(s)).find((v) => v.version_id === id)
@@ -202,7 +228,13 @@ export async function asset(s: Session, id: string) {
 export async function review(s: Session, id: string, data: ReturnType<typeof Review.parse>) {
   await asset(s, id)
   await s.insert('rights_reviews', { review_id: uid(), media_version_id: id, ...data }, 'entity')
-  await reset(s, "c.payload->'images' @> to_jsonb(?::text)", id)
+  const affected = await s.rows<{ id: string }>(
+    `WITH RECURSIVE affected(id) AS (
+    SELECT ?::text UNION SELECT p.media_version_id FROM media_parents p JOIN affected a ON p.parent_version_id=a.id WHERE @e.p
+  ) SELECT id FROM affected`,
+    id,
+  )
+  for (const item of affected) await reset(s, "c.payload->'images' @> to_jsonb(?::text)", item.id)
   await s.audit('rights.review', id, data.decision)
   return asset(s, id)
 }

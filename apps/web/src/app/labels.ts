@@ -1,4 +1,11 @@
-import { templates, type Channel, type Role, type Data, type Scenario } from '@ftw/contracts'
+import {
+  aiErrors,
+  templates,
+  type Channel,
+  type Role,
+  type Data,
+  type Scenario,
+} from '@ftw/contracts'
 
 export const channels: Record<Channel, string> = {
   wordpress: 'WordPress 独立站',
@@ -9,7 +16,7 @@ export const channels: Record<Channel, string> = {
   catalogue: '商品目录册',
   email: '外贸开发信',
 }
-export const direct: Channel[] = ['wordpress', 'facebook_page', 'x']
+export const direct: Channel[] = ['facebook_page', 'x', 'wordpress']
 export const manual: Channel[] = ['facebook_group', 'facebook_profile', 'catalogue', 'email']
 export const roles: Record<Role, string> = {
   运营: '上传素材、生成草稿、预检、发布与查证',
@@ -43,6 +50,8 @@ export const statuses = {
   draft_fallback: ['已转存草稿', 'info'],
 }
 export const reasons: Record<string, string> = {
+  ...aiErrors,
+  media_rights: '实时生图前请负责人核实参考图的渠道、美国市场和期限授权',
   scope_denied: '当前岗位或店铺没有此权限',
   size_limit: '图片不能超过 10 MiB',
   invalid_file: '请选择有效的图片文件',
@@ -57,6 +66,7 @@ export const reasons: Record<string, string> = {
   preflight_blocked: '预检未通过，请核对商品、译文和素材授权',
   approval_required: '确认已失效，请重新预检并定稿',
   approval_invalid: '确认已失效，请重新核实版本与权限',
+  publish_mode_changed: '发布模式已变化，请刷新并重新核对渠道',
   idempotency_conflict: '同版已提交，请在发布记录查看原回执',
   unauthorized: '渠道或岗位授权不足，请联系管理员',
   timeout: '平台响应超时，请先查证回执，避免重复发布',
