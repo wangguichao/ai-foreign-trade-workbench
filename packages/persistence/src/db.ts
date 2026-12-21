@@ -11,7 +11,10 @@ export interface Database {
   transaction<T>(work: (client: SQL) => Promise<T>): Promise<T>
 }
 export function database() {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 3000 })
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    connectionTimeoutMillis: 3000,
+  })
   return {
     close: () => pool.end(),
     async transaction<T>(work: (client: SQL) => Promise<T>) {
@@ -43,16 +46,38 @@ export class Fault extends Error {
 export function requireThat(ok: unknown, status: number, code: string, field?: string): asserts ok {
   if (!ok) throw new Fault(status, code, field)
 }
-export const demo = { tenant_id: 'yuanfan', entity_id: 'factory', store_id: 'sample', workspace: 'B2B' }
+export const demo = {
+  tenant_id: 'yuanfan',
+  entity_id: 'factory',
+  store_id: 'sample',
+  workspace: 'B2B',
+}
 export type Scope = typeof demo
 export const actions: Record<Role, string[]> = {
   资料员: ['read', 'catalog', 'upload', 'audit'],
   运营: ['read', 'upload', 'generate', 'check', 'publish', 'audit'],
-  负责人: ['read', 'review', 'check', 'approve', 'publish', 'audit'],
+  负责人: [
+    'connections',
+    'read',
+    'catalog',
+    'upload',
+    'review',
+    'generate',
+    'check',
+    'approve',
+    'publish',
+    'audit',
+  ],
   管理员: ['read', 'connections', 'audit'],
   财务: ['audit'],
 }
-export type Actor = { scope: Scope; role: Role; request: string }
+export type Actor = {
+  scope: Scope
+  role: Role
+  request: string
+  userId?: string
+  sessionId?: string
+}
 export const user = (role: Role) => 'demo-' + role
 type Row = Record<string, unknown>
 export class Session {
@@ -60,6 +85,9 @@ export class Session {
     readonly sql: SQL,
     readonly actor: Actor,
   ) {}
+  get userId() {
+    return this.actor.userId ?? user(this.actor.role)
+  }
   get scope() {
     return this.actor.scope
   }
@@ -82,10 +110,15 @@ export class Session {
     requireThat(row, 403, 'scope_denied')
     return row
   }
-  async insert(table: string, data: Row, level: 'entity' | 'store' | 'root' = 'store', ignore = false) {
+  async insert(
+    table: string,
+    data: Row,
+    level: 'entity' | 'store' | 'root' = 'store',
+    ignore = false,
+  ) {
     const row = {
       ...(level === 'entity' ? this.entity : level === 'store' ? this.scope : {}),
-      created_by: user(this.actor.role),
+      created_by: this.userId,
       ...data,
     }
     const keys = Object.keys(row)
@@ -94,12 +127,12 @@ export class Session {
       Object.values(row),
     )
   }
-  async permitted(action: string, role = this.actor.role) {
+  async permitted(action: string) {
     return !!(
       await this.rows(
         'SELECT 1 FROM role_grants WHERE @s AND user_id=? AND role_id=? AND action=? FOR SHARE',
-        user(role),
-        role,
+        this.userId,
+        this.actor.role,
         action,
       )
     ).length

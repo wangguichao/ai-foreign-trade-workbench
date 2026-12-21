@@ -9,6 +9,8 @@ import {
   type Target,
 } from '@ftw/connectors'
 import type { Publish, Data, Role } from '@ftw/contracts'
+import { channelEnvironment } from './settings'
+import { authMode } from './auth'
 import { Session, requireThat, uid, hash, type Database, type Scope } from './db'
 import { content, valid } from './marketing'
 import { asset, type Asset } from './catalog'
@@ -30,36 +32,58 @@ async function enqueue(s: Session, id: string, event_type: string) {
   })
 }
 // Preserve legacy mock keys. A queued simulation must never become a live post after a restart.
-function requestDigest(scope: Scope, input: Input, c: Pick<Target, 'channel' | 'payload_hash'>) {
+function requestDigest(
+  scope: Scope,
+  input: Input,
+  c: Pick<Target, 'channel' | 'payload_hash'>,
+  config: Awaited<ReturnType<typeof channelEnvironment>>,
+) {
   const { content_version_id, connector_account_id, action, approval_id, scenario } = input
   const body = { content_version_id, connector_account_id, action, approval_id, scenario }
   const fields: unknown[] = [scope, body, c.payload_hash, content_version_id]
-  const destination = destinationDigest(c.channel)
+  const destination = destinationDigest(c.channel, config.env)
   if (destination) fields.push('live', destination)
+  if (
+    destination &&
+    (c.channel === 'x' || c.channel === 'facebook_page' || c.channel === 'wordpress')
+  ) {
+    const version = config.overrides.get(c.channel)
+    if (version) fields.push(version)
+  }
   return hash(fields)
 }
 export async function publish(s: Session, input: Input, key: string) {
   requireThat(/^[a-zA-Z0-9_-]{1,100}$/.test(key), 422, 'invalid_key', 'Idempotency-Key')
   const c = await content(s, input.content_version_id)
   const target_key = c.version_id
-  const request_hash = requestDigest(s.scope, input, c)
+  const request_hash = requestDigest(s.scope, input, c, await channelEnvironment(s, c.channel))
   const prior = await s.rows<RecordRow>(
     projection +
-      ' AND connector_account_id=? AND (idempotency_key=? OR (target_key=? AND content_version_id=? AND action=?))',
+      ` AND connector_account_id=? AND (idempotency_key=? OR
+        (status <> 'cancelled' AND target_key=? AND content_version_id=? AND action=?))
+        ORDER BY (idempotency_key=?) DESC LIMIT 1`,
     input.connector_account_id,
     key,
     target_key,
     c.version_id,
     input.action,
+    key,
   )
+  const schedule = input.scheduled_for ? new Date(input.scheduled_for) : null
   if (prior.length) {
+    const original = prior[0].scheduled_for
     requireThat(
-      prior.length === 1 && prior[0].request_hash === request_hash,
+      prior[0].request_hash === request_hash &&
+        (original ? new Date(original).getTime() : null) === (schedule?.getTime() ?? null),
       409,
       'idempotency_conflict',
     )
     await s.audit('publish.deduplicated', prior[0].attempt_id)
     return prior[0]
+  }
+  if (schedule) {
+    const delay = schedule.getTime() - Date.now()
+    requireThat(delay >= 60000 && delay <= 90 * 86400000, 422, 'invalid_schedule', 'scheduled_for')
   }
   requireThat(
     c.approval_id === input.approval_id &&
@@ -70,22 +94,37 @@ export async function publish(s: Session, input: Input, key: string) {
     'approval_required',
   )
   const attempt_id = uid()
+  const status = schedule ? 'scheduled' : 'pending_receipt'
   await s.insert('publish_attempts', {
     ...input,
     attempt_id,
     request_hash,
     target_key,
     idempotency_key: key,
-    status: 'pending_receipt',
-    phase: 'queued',
-    next_check_at: new Date(Date.now() + 30000),
+    status,
+    phase: schedule ? 'scheduled' : 'queued',
+    scheduled_for: schedule,
+    next_check_at: schedule ?? new Date(Date.now() + 30000),
   })
-  await s.audit('publish.queued', attempt_id, 'pending_receipt', {
+  await s.audit(schedule ? 'publish.scheduled' : 'publish.queued', attempt_id, status, {
     version_id: c.version_id,
     evidence_ref: c.approval_id,
   })
-  await enqueue(s, attempt_id, 'submit')
+  if (!schedule) await enqueue(s, attempt_id, 'submit')
   return attempt(s, attempt_id)
+}
+export async function cancelAttempt(s: Session, id: string) {
+  await s.lock()
+  // The relay operates across entities. Serialize cancellation with its row update.
+  const row = await s.one<RecordRow>(projection + ' AND attempt_id=? FOR UPDATE', id)
+  requireThat(row.status === 'scheduled', 409, 'cannot_cancel')
+  await s.rows(
+    `UPDATE publish_attempts SET status='cancelled', phase='cancelled', next_check_at=NULL
+     WHERE @s AND attempt_id=?`,
+    id,
+  )
+  await s.audit('publish.cancelled', id, 'cancelled', { version_id: row.content_version_id })
+  return attempt(s, id)
 }
 export async function reconcile(s: Session, id: string) {
   const a = await attempt(s, id)
@@ -103,6 +142,14 @@ export type JobRef = Scope & {
 }
 export async function due(db: Database) {
   return db.transaction(async (sql) => {
+    await sql.query(`WITH ready AS (
+      UPDATE publish_attempts SET status='pending_receipt', phase='queued',
+        next_check_at=now()+interval '30 seconds'
+      WHERE status='scheduled' AND scheduled_for<=now() RETURNING *
+    )
+    INSERT INTO outbox_events (tenant_id,entity_id,store_id,workspace,created_by,event_id,attempt_id,request_id,event_type)
+    SELECT tenant_id,entity_id,store_id,workspace,'worker',gen_random_uuid()::text,attempt_id,
+      gen_random_uuid()::text,'submit' FROM ready`)
     // Recreate lost deliveries. A durable send marker permits only lookup.
     await sql.query(`WITH due AS (
  UPDATE publish_attempts SET next_check_at=now()+interval '30 seconds'
@@ -128,6 +175,20 @@ type JobOptions = {
   connector?: Connector
   tokenStore?: OAuthTokenStore
 }
+async function grant(s: Session, id: string, action: 'publish' | 'approve') {
+  if (authMode() === 'demo' && id.startsWith('demo-')) {
+    const role = id.slice(5) as Role
+    return new Session(s.sql, { ...s.actor, role, userId: id }).permitted(action)
+  }
+  return !!(
+    await s.rows(
+      `SELECT 1 FROM users u JOIN role_grants g USING (tenant_id,entity_id,user_id,role_id)
+    WHERE @s.g AND g.user_id=? AND g.action=? AND u.status='active' FOR SHARE`,
+      id,
+      action,
+    )
+  ).length
+}
 async function checkAccess(
   s: Session,
   a: RecordRow,
@@ -139,18 +200,28 @@ async function checkAccess(
     a.connector_account_id,
     c.channel,
   )
-  const assigned = a.created_by.slice(5) as Role
+  // Decryption failure must block delivery, never retry with environment credentials.
+  const config = await channelEnvironment(s, c.channel, true)
+  const approval = (
+    await s.rows<{ created_by: string }>(
+      'SELECT created_by FROM approval_events WHERE @s AND approval_id=? AND content_version_id=?',
+      a.approval_id,
+      c.version_id,
+    )
+  )[0]
   const authorized =
+    config.unavailable.size === 0 &&
     account.active &&
     c.account_id === a.connector_account_id &&
     account.permissions.includes(lookup ? 'lookup' : 'publish') &&
-    (await s.permitted('publish', assigned)) &&
-    requestDigest(s.scope, a, c) === a.request_hash
+    (await grant(s, a.created_by, 'publish')) &&
+    requestDigest(s.scope, a, c, config) === a.request_hash
   const approved =
     c.approval_id === a.approval_id &&
-    (await s.permitted('approve', '负责人')) &&
+    !!approval &&
+    (await grant(s, approval.created_by, 'approve')) &&
     (await valid(s, c))
-  return { authorized, approved }
+  return { authorized, approved, config }
 }
 async function loadMedia(files: Asset[], options: JobOptions) {
   const media: NonNullable<Target['media']> = []
@@ -176,7 +247,7 @@ export async function processJob(db: Database, job: JobRef, options: JobOptions 
     const lookup = a.phase !== 'queued'
     if (lookup !== (job.event_type === 'lookup')) return
     const c = await content(s, a.content_version_id)
-    const { authorized, approved } = await checkAccess(s, a, c, lookup)
+    const { authorized, approved, config } = await checkAccess(s, a, c, lookup)
     if (!authorized || !approved) {
       const status = lookup ? 'pending_receipt' : !authorized ? 'draft_fallback' : 'failed'
       const code = authorized ? 'approval_invalid' : 'unauthorized'
@@ -213,7 +284,7 @@ export async function processJob(db: Database, job: JobRef, options: JobOptions 
     if (live && !lookup && (c.channel === 'facebook_page' || c.channel === 'x')) {
       for (const version of c.payload.images) files.push(await asset(s, version))
     }
-    return { seq, target, lookup, files, payload: c.payload, live }
+    return { seq, target, lookup, files, payload: c.payload, live, config }
   })
   if (!call) return
   const connector =
@@ -241,8 +312,8 @@ export async function processJob(db: Database, job: JobRef, options: JobOptions 
               )[0]?.receipt ?? null,
           ),
       },
-      process.env,
-      options.tokenStore ?? oauthTokenStore(db),
+      call.config.env,
+      options.tokenStore ?? oauthTokenStore(db, process.env, call.config.namespace),
     )
   // Reading objects and uploading media can outlive a grant or the original lease.
   const renew = (mediaId?: string) =>
@@ -272,6 +343,7 @@ export async function processJob(db: Database, job: JobRef, options: JobOptions 
     })
   async function invoke(active: NonNullable<typeof call>) {
     const { target, files, payload } = active
+    if (!active.live && authMode() !== 'demo') return 'unauthorized' as const
     if (active.lookup) return connector.lookup({ ...target, payload })
     if (!connector.capabilities(target.channel).publish) return 'unauthorized' as const
     let media: Target['media']
@@ -302,14 +374,16 @@ export async function processJob(db: Database, job: JobRef, options: JobOptions 
         : null
     const status = receipt
       ? 'succeeded'
-      : result === 'invalid_image'
+      : result === 'invalid_image' || result === 'x_media_scope_missing'
         ? 'failed'
         : result === 'unauthorized'
           ? 'draft_fallback'
           : 'pending_receipt'
     const error_code = receipt
       ? null
-      : result === 'unauthorized' || result === 'invalid_image'
+      : result === 'unauthorized' ||
+          result === 'invalid_image' ||
+          result === 'x_media_scope_missing'
         ? result
         : call.lookup
           ? 'manual_check'

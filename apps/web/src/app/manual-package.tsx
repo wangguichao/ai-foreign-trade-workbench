@@ -46,7 +46,7 @@ function download(content: Content, image: string, text: string) {
   charset.setAttribute('charset', 'utf-8')
   doc.head.append(charset)
   const heading = doc.createElement('h1')
-  heading.textContent = channels[content.channel] + ' · 脱敏模拟稿'
+  heading.textContent = channels[content.channel] + ' · 营销发布资料'
   const photo = doc.createElement('img')
   photo.src = image
   photo.alt = content.payload.alt_text[0]
@@ -99,7 +99,7 @@ export function ManualPackage({
         tell('确认已变更，请重新生成并预检。')
         return
       }
-      // The demo has no export endpoint. Revalidate the exact signed version as its approver.
+      // Revalidate the exact signed version as its approver.
       const confirmation = await api(path + '/approvals', 'approval', approvalBody(content))
       if (confirmation.approval_id !== content.approval_id) {
         tell('确认已变化，操作已停止。')
@@ -118,12 +118,15 @@ export function ManualPackage({
     <div className="stack">
       {!copyOnly && (
         <button className="primary" disabled={!enabled} onClick={() => deliver(false)}>
-          复制 / 导出人工发布包
+          导出人工发布包
         </button>
       )}
       <button disabled={!enabled} onClick={() => deliver(true)}>
         <Icon name="copy" size={15} />
         复制文案
+      </button>
+      <button disabled={!enabled} onClick={() => workspace.download(content.payload.images[0])}>
+        下载配图
       </button>
       {!copyOnly && (
         <small>定稿后由负责人复验并下载本地 HTML 图文包或复制文案。当前阶段不自动发送。</small>

@@ -45,7 +45,7 @@ export function facebookPage(c: Config): Connector & { identity(): Promise<Accou
         form.set('caption', p.message)
         form.set('published', 'true')
         body = form
-      } else body = { message: p.message, link: p.link }
+      } else body = { message: p.message, ...(p.link ? { link: p.link } : {}) }
       const result = await call<{ post_id?: string; id?: string }>(
         photo ? '/photos' : '/feed',
         body,

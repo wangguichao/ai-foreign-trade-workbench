@@ -107,8 +107,20 @@ export function xConnector(
   async function call<T extends object>(url: string, body?: object): Promise<T | Failure> {
     if (!c) return 'unauthorized'
     const { auth, timeout } = c
+    const forbidden =
+      auth.mode === 'oauth2' && url === c.api + '/2/media/upload'
+        ? 'x_media_scope_missing'
+        : 'unauthorized'
     if (auth.mode !== 'oauth2' || !auth.clientId || !auth.refreshToken)
-      return request<T>(url, authorization(auth, body ? 'POST' : 'GET', url), timeout, body)
+      return request<T>(
+        url,
+        authorization(auth, body ? 'POST' : 'GET', url),
+        timeout,
+        body,
+        false,
+        undefined,
+        forbidden,
+      )
     try {
       const fingerprint = xOAuthFingerprint(c)
       const refresh = (observed: OAuthTokens) =>
@@ -148,6 +160,7 @@ export function xConnector(
         body,
         false,
         !body || url === c.api + '/2/media/upload' ? renew : undefined,
+        forbidden,
       )
     } catch {
       // Storage or authentication failures must not fall back to a stale, single-use seed.

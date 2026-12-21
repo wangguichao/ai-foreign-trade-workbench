@@ -1,4 +1,13 @@
 const paths = {
+  alert: 'M12 3 2 21h20L12 3Zm0 6v5m0 3v.2',
+  expand: 'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',
+  compare: 'M12 2v20M8 9l-3 3 3 3m8-6 3 3-3 3',
+  edit: 'M4 16l12-12 4 4L8 20H4zM14 6l4 4',
+  calendar: 'M3 5h18v16H3zM3 10h18M8 3v4m8-4v4M8 14h1m6 0h1m-8 3h1',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  radar: 'M20 11a8 8 0 1 1-7-7M16 12a4 4 0 1 1-4-4M12 12l9-9',
+  x: 'M3 3h5l13 18h-5zM3 21l7.6-8.1M14 10l6-7',
+  group: 'M13 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM3 20a7 6 0 0 1 14 0ZM17 6q5 3 0 6m1 3q3 1 3 5',
   studio:
     'M10 3l2.2 6.8L19 12l-6.8 2.2L10 21l-2.2-6.8L1 12l6.8-2.2L10 3ZM19 2v5m-2.5-2.5h5M20 17v4m-2-2h4',
   products: 'M3 7l9-5 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5V13',
@@ -27,6 +36,26 @@ const paths = {
   arrow: 'M5 12h14m-6-6 6 6-6 6',
 }
 export type IconName = keyof typeof paths
+export function Platform({ channel }: { channel: import('@ftw/contracts').Channel }) {
+  const symbol = channel === 'facebook_page' ? 'f' : null
+  const icon =
+    channel === 'x'
+      ? 'x'
+      : channel === 'email'
+        ? 'mail'
+        : channel === 'catalogue'
+          ? 'sheet'
+          : channel === 'wordpress'
+            ? 'globe'
+            : channel === 'facebook_profile'
+              ? 'user'
+              : 'group'
+  return (
+    <span className={'platform ' + channel} aria-hidden="true">
+      {symbol || <Icon name={icon} size={16} />}
+    </span>
+  )
+}
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
     <svg

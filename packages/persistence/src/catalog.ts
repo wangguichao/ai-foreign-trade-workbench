@@ -14,9 +14,39 @@ export async function packs(s: Session) {
     await s.rows('SELECT definition FROM industry_pack_versions WHERE @e ORDER BY pack_code')
   ).map((r) => IndustryPack.parse(r.definition))
 }
+const archived = (
+  kind: 'product' | 'media',
+  column: string,
+) => `COALESCE((SELECT action='archive' FROM archive_events
+ WHERE @e AND object_type='${kind}' AND object_id=${column} ORDER BY sequence_no DESC LIMIT 1),false)`
+export const productIds = (s: Session, include: boolean) =>
+  s.rows<{ product_id: string }>(
+    `SELECT product_id FROM products p WHERE @e.p ${include ? '' : 'AND NOT ' + archived('product', 'p.product_id')} ORDER BY created_at DESC,product_id`,
+  )
+export async function archive(
+  s: Session,
+  object_type: 'product' | 'media',
+  object_id: string,
+  hidden: boolean,
+) {
+  const product = object_type === 'product'
+  const item = product ? await current(s, object_id) : await asset(s, object_id)
+  if (item.archived !== hidden) {
+    const action = hidden ? 'archive' : 'restore'
+    await s.insert('archive_events', { event_id: uid(), object_type, object_id, action }, 'entity')
+    if (hidden)
+      await reset(
+        s,
+        product ? 'c.product_version_id=?' : "c.payload->'images' @> to_jsonb(?::text)",
+        item.version_id,
+      )
+    await s.audit(object_type + '.archive', object_id, action)
+  }
+  return { archived: hidden }
+}
 export async function current(s: Session, product: string) {
   const head = await s.one<Product>(
-    'SELECT p.sku,v.* FROM products p JOIN product_versions v ON v.version_id=p.current_version_id AND @e.v WHERE @e.p AND p.product_id=?',
+    `SELECT p.sku,v.*,${archived('product', 'p.product_id')} AS archived FROM products p JOIN product_versions v ON v.version_id=p.current_version_id AND @e.v WHERE @e.p AND p.product_id=?`,
     product,
   )
   const partitions: Product['partitions'] = {}
@@ -49,7 +79,7 @@ export async function saveProduct(
 ) {
   const old = expected ? await current(s, product_id) : null
   if (old) {
-    requireThat(old.version_id === expected, 409, 'stale_version')
+    requireThat(!old.archived && old.version_id === expected, 409, 'stale_version')
     requireThat(old.sku === input.sku, 422, 'immutable_sku')
   }
   const version_id = uid(),
@@ -193,12 +223,27 @@ export type Asset = ReturnType<typeof Media.parse> & {
   regions: string[]
   parents: string[]
 }
-export async function assets(s: Session) {
-  const rows =
-    await s.rows<Asset>(`SELECT m.*, ARRAY(SELECT parent_version_id FROM media_parents WHERE @e AND media_version_id=m.version_id) AS parents,r.channels,r.regions,CASE WHEN r.decision IS NULL THEN 'pending_review'
-WHEN r.decision='revoked' THEN 'revoked' WHEN r.valid_to<=clock_timestamp() THEN 'expired'
-WHEN r.valid_from>clock_timestamp() THEN 'pending_review' ELSE 'approved' END AS rights_status
-FROM media_versions m LEFT JOIN LATERAL (SELECT * FROM rights_reviews WHERE @e AND media_version_id=m.version_id ORDER BY created_at DESC LIMIT 1) r ON true WHERE @e.m ORDER BY m.created_at DESC`)
+export async function bindProductMedia(s: Session, product_id: string, ids: string[]) {
+  for (const media_version_id of ids)
+    await s.insert('product_media', { product_id, media_version_id }, 'entity', true)
+}
+
+export async function assets(s: Session, productId?: string) {
+  const filter = productId
+    ? 'AND EXISTS (SELECT 1 FROM product_media WHERE @e AND product_id=? AND media_version_id=m.version_id)'
+    : ''
+  const rows = await s.rows<Asset>(
+    `SELECT m.*,${archived('media', 'm.version_id')} AS archived,
+      ARRAY(SELECT product_id FROM product_media WHERE @e AND media_version_id=m.version_id ORDER BY product_id) AS product_ids,
+      ARRAY(SELECT parent_version_id FROM media_parents WHERE @e AND media_version_id=m.version_id ORDER BY parent_version_id) AS parents,
+      r.channels, r.regions, CASE WHEN r.decision IS NULL THEN 'pending_review'
+        WHEN r.decision='revoked' THEN 'revoked' WHEN r.valid_to<=clock_timestamp() THEN 'expired'
+        WHEN r.valid_from>clock_timestamp() THEN 'pending_review' ELSE 'approved' END AS rights_status
+    FROM media_versions m LEFT JOIN LATERAL (
+      SELECT * FROM rights_reviews WHERE @e AND media_version_id=m.version_id ORDER BY created_at DESC LIMIT 1
+    ) r ON true WHERE @e.m ${filter} ORDER BY m.created_at DESC, m.version_id`,
+    productId,
+  )
   // Parent versions must already exist. Resolve each ancestor once, including revocation and expiry.
   const byId = new Map(rows.map((row) => [row.version_id, row]))
   const resolved = new Set<string>()

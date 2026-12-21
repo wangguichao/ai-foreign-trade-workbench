@@ -3,7 +3,49 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { templates } from '@ftw/contracts'
-import { AiError, aiStatus, generateImage, generateText, sanitize, type ImageInput } from './index'
+import {
+  AiError,
+  aiStatus,
+  extractProduct,
+  generateImage,
+  generateText,
+  sanitize,
+  type ImageInput,
+} from './index'
+
+test('建档只提取原文明确标注的模板字段，敏感输入不上送', async () => {
+  const [general, auto, hardware] = templates()
+  const local = { AI_PROVIDER_MODE: 'mock' }
+  const car = await extractProduct(
+    auto,
+    'SKU：A-31，中文品名：滤芯，英文品名：Air Filter，OE 号：001207，适配车型：Demo A 2019-2022，替换声明：Replacement for Demo A',
+    local,
+  )
+  assert.equal(car.sku, 'A-31')
+  assert.equal(car.name_zh, '滤芯')
+  assert.equal(car.name_en, 'Air Filter')
+  assert.equal(car.facts.oe_no.value, '001207')
+  assert.deepEqual(car.facts.fitments.value, [{ model: 'Demo A', from: 2019, to: 2022 }])
+  assert.deepEqual(car.flags, { fitment: true, aftermarket: true })
+  assert.equal(car.facts.brand_review, undefined)
+  const home = await extractProduct(hardware, '表面处理：拉丝；公差：+0.2/-0.1 mm', local)
+  assert.equal(home.facts.finish.value, '拉丝')
+  assert.deepEqual(home.facts.tolerance_mm.value, { upper: '+0.2', lower: '-0.1' })
+  const incomplete = await extractProduct(general, '材质：未知，装箱数：12.5 件', local)
+  assert.deepEqual(incomplete, { facts: {} })
+  for (const sample of [
+    '银行卡号',
+    '收款账号',
+    '密钥',
+    '138 0000 0000',
+    'person＠shop.test',
+    'https://shop.test',
+  ]) {
+    await assert.rejects(extractProduct(auto, '原始参数 ' + sample, local), {
+      code: 'ai_sensitive',
+    })
+  }
+})
 
 test('本机网关 • 独立文案与配图、授权头隔离、格式回退和临时图片', async (t) => {
   const png = Buffer.from(
@@ -60,7 +102,19 @@ test('本机网关 • 独立文案与配图、授权头隔离、格式回退和
   }
   const facts = sanitize({ material: fact, units_per_pack: { ...fact, value: 'secret' } }, pack)
   const copy = (config = env) =>
-    generateText(pack, [facts, 'x', 'demo', 'v1', ['photo'], 'demo'], config)
+    generateText(
+      pack,
+      [
+        facts,
+        'x',
+        'demo',
+        'v1',
+        ['photo'],
+        'demo',
+        { landing_url: 'https://shop.test/', cta_text: 'DM us' },
+      ],
+      config,
+    )
   const image: ImageInput = {
     channel: 'x',
     facts,
@@ -89,6 +143,30 @@ test('本机网关 • 独立文案与配图、授权头隔离、格式回退和
     choices: [{ message: { content } }],
     usage: { total_tokens: 21, private: 'x' },
   })
+  response = chat(
+    JSON.stringify({
+      sku: 'A-123',
+      name_en: 'Unstated name',
+      facts: {
+        material: { value: 'steel', verification: 'verified', source_ref: 'untrusted' },
+        units_per_pack: '12',
+        unknown: 12,
+      },
+    }),
+  )
+  const extracted = await extractProduct(pack, 'SKU: A-123, 材质: steel, 装箱数: 12', env)
+  assert.deepEqual(JSON.parse(last().body).response_format, { type: 'json_object' })
+  assert.deepEqual(extracted, {
+    sku: 'A-123',
+    facts: { material: { value: 'steel', source_ref: 'AI 初步提取 · 请核对原始规格' } },
+  })
+  response = chat(JSON.stringify({ facts: { units_per_pack: 123 } }))
+  assert.deepEqual((await extractProduct(pack, 'SKU: A-123', env)).facts, {})
+  const beforeSensitive = calls.length
+  await assert.rejects(extractProduct(pack, '材质：steel，收款账户', env), {
+    code: 'ai_sensitive',
+  })
+  assert.equal(calls.length, beforeSensitive)
   const valid = JSON.stringify({
     title: 'Demo',
     body: 'Steel',

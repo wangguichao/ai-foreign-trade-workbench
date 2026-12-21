@@ -31,7 +31,101 @@ export const Tracking = z
     content_version_id: id,
   })
   .refine((t) => mediums[t.utm_source] === t.utm_medium)
-export function tracking(channel: Channel, campaign: string, product: string, version: string) {
+// Accept only public HTTPS hostnames. URL also normalizes nondecimal IPv4 forms.
+export function publicHttps(raw: string) {
+  try {
+    const u = new URL(raw)
+    return (
+      /^https:\/\/[^/\\?#@]+(?:[/?]|$)/i.test(raw) &&
+      !/[\s\\#]/.test(raw) &&
+      !/\.invalid\b/i.test(raw) &&
+      !u.username &&
+      !u.password &&
+      u.protocol === 'https:' &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]+$/i.test(u.hostname) &&
+      !/\.(localhost|local|invalid|internal|lan|home|arpa)$/i.test(u.hostname) &&
+      ![...u.searchParams.keys()].some((k) =>
+        /token|password|secret|api[_-]?key|signature/i.test(k),
+      )
+    )
+  } catch {
+    return false
+  }
+}
+export const Settings = z.strictObject({
+  brand_name: z.string().trim().max(100),
+  store_name: text,
+  social_handle: z.string().trim().max(100),
+  landing_url: z.string().trim().max(1500).refine(publicHttps).nullable(),
+  cta_text: text.refine((v) => !/[\r\n<>@]|:\/\/|www\.|\.invalid\b|[\w-]+\.[a-z]{2,}\b/i.test(v)),
+  default_timezone: text.refine((timeZone) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone })
+      return true
+    } catch {
+      return false
+    }
+  }),
+})
+export type Settings = z.infer<typeof Settings>
+export const Member = z.object({
+  user_id: z.string(),
+  email: z.string(),
+  display_name: text,
+  role: Role,
+  must_change_password: z.boolean(),
+  status: z.enum(['active', 'disabled']),
+})
+export type Member = z.infer<typeof Member>
+export const ManagedChannel = z.enum(['x', 'facebook_page', 'wordpress'])
+export type ManagedChannel = z.infer<typeof ManagedChannel>
+export const credentialKeys = {
+  x: [
+    'X_USER_ID',
+    'X_OAUTH2_ACCESS_TOKEN',
+    'X_OAUTH2_CLIENT_ID',
+    'X_OAUTH2_CLIENT_SECRET',
+    'X_OAUTH2_REFRESH_TOKEN',
+    'X_API_KEY',
+    'X_API_SECRET',
+    'X_ACCESS_TOKEN',
+    'X_ACCESS_TOKEN_SECRET',
+  ],
+  facebook_page: ['FACEBOOK_PAGE_ID', 'FACEBOOK_PAGE_ACCESS_TOKEN'],
+  wordpress: ['WORDPRESS_URL', 'WORDPRESS_USERNAME', 'WORDPRESS_APP_PASSWORD'],
+}
+export const Connection = z.object({
+  channel: ManagedChannel,
+  unavailable: z.boolean(),
+  source: z.enum(['page', 'environment', 'none']),
+  last_test: z.object({ ok: z.boolean(), message: text, at: z.string() }).nullable(),
+})
+export function tracking(
+  channel: Channel,
+  campaign: string,
+  product: string,
+  version: string,
+  base: string,
+): string
+export function tracking(
+  channel: Channel,
+  campaign: string,
+  product: string,
+  version: string,
+  base?: string | null,
+): string | null
+export function tracking(
+  channel: Channel,
+  campaign: string,
+  product: string,
+  version: string,
+  base?: string | null,
+) {
+  // Legacy CLI probes pass four arguments and reconcile by standalone version ID.
+  // Store generation always passes an explicit landing URL or null.
+  if (base === undefined) return 'content_version_id=' + id.parse(version)
+  if (base === null) return null
+  const url = new URL(Settings.shape.landing_url.unwrap().parse(base))
   const t = Tracking.parse({
     utm_source: channel,
     utm_medium: mediums[channel],
@@ -39,26 +133,25 @@ export function tracking(channel: Channel, campaign: string, product: string, ve
     product_id: product,
     content_version_id: version,
   })
-  return 'https://example.invalid/p/?' + new URLSearchParams(t)
+  for (const [key, value] of Object.entries(t)) url.searchParams.set(key, value)
+  return url.href
 }
 export function validateTracking(url: string) {
-  try {
-    const u = new URL(url)
-    return (
-      u.origin === 'https://example.invalid' &&
-      !u.username &&
-      !u.password &&
-      !u.hash &&
-      u.searchParams.size === 5 &&
-      Tracking.safeParse(Object.fromEntries(u.searchParams)).success
-    )
-  } catch {
-    return false
-  }
+  if (!publicHttps(url)) return false
+  const params = new URL(url).searchParams
+  const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'product_id', 'content_version_id']
+  return (
+    keys.every((key) => params.getAll(key).length === 1) &&
+    Tracking.safeParse(Object.fromEntries(keys.map((k) => [k, params.get(k)]))).success
+  )
 }
 export const Code = z.enum(['general', 'auto', 'hardware_home'])
 const Fit = z
-  .strictObject({ model: text, from: z.number().int().min(1886), to: z.number().int().max(2100) })
+  .strictObject({
+    model: text,
+    from: z.number().int().min(1886),
+    to: z.number().int().max(2100),
+  })
   .refine((v) => v.from <= v.to)
 const tolerance = z.strictObject({
   upper: z.string().regex(/^\+?\d+(\.\d+)?$/),
@@ -123,6 +216,18 @@ export const ProductInput = z.strictObject({
   change_reason: text,
 })
 export type ProductInput = z.infer<typeof ProductInput>
+export const ProductExtractRequest = z.strictObject({
+  pack_code: Code,
+  raw_text: z.string().trim().min(5).max(4000),
+})
+export const ProductExtractResult = z.strictObject({
+  sku: text.optional(),
+  name_zh: text.optional(),
+  name_en: text.optional(),
+  flags: ProductInput.shape.flags.partial().optional(),
+  facts: z.record(id, Fact.pick({ value: true, source_ref: true })),
+})
+export type ProductExtractResult = z.infer<typeof ProductExtractResult>
 export const Revision = ProductInput.extend({ expected_version_id: id })
 export const Review = z
   .strictObject({
@@ -135,6 +240,7 @@ export const Review = z
   })
   .refine((v) => Date.parse(v.valid_from) < Date.parse(v.valid_to))
 export const Draft = z.strictObject({
+  brief: z.string().trim().max(400).optional(),
   product_version_id: id,
   pack_version_id: id,
   asset_version_ids: z.array(id).min(1).max(8),
@@ -165,10 +271,14 @@ export const VisualRequest = z.strictObject({
   channel: Channel,
   size: ImageSize,
   quality: Quality.optional(),
-  style_note: z.string().trim().max(180).optional(),
+  style_note: z.string().trim().max(600).optional(),
 })
 export type VisualRequest = z.infer<typeof VisualRequest>
-const engine = z.object({ ready: z.boolean(), host: z.string().nullable(), model: text.nullable() })
+const engine = z.object({
+  ready: z.boolean(),
+  host: z.string().nullable(),
+  model: text.nullable(),
+})
 export const AIStatus = z.object({
   mode: z.enum(['mock', 'live']),
   text: engine,
@@ -185,9 +295,14 @@ export const aiErrors = {
   ai_invalid: 'AI 返回格式或内容不合规，未采用该结果',
   ai_url: '已拦截不安全的图片地址',
   ai_size: 'AI 返回内容过大',
-  ai_sensitive: '风格说明含敏感信息，请移除后再试',
+  ai_sensitive: '输入内容含敏感信息，请移除后再试',
 }
 export const Preflight = z.strictObject({ translation_verified: z.boolean() })
+export const ContentRevision = z.strictObject({
+  title: text,
+  body: z.string().trim().min(1).max(4000),
+})
+export type ContentRevision = z.infer<typeof ContentRevision>
 export const Approval = z.strictObject({
   report_id: id,
   payload_hash: id,
@@ -197,13 +312,16 @@ export const Approval = z.strictObject({
 export const Scenario = z.enum(['ok', 'unauthorized', 'timeout_then_reconcile'])
 export type Scenario = z.infer<typeof Scenario>
 export const Publish = z.strictObject({
+  scheduled_for: z.iso.datetime().nullable().optional(),
   content_version_id: id,
   connector_account_id: id,
   action: z.literal('publish'),
   approval_id: id,
   scenario: Scenario,
 })
-export const PublishRequest = Publish.extend({ expected_mode: z.enum(['mock', 'live']).optional() })
+export const PublishRequest = Publish.extend({
+  expected_mode: z.enum(['mock', 'live']).optional(),
+})
 export const ErrorBody = z.object({
   request_id: id,
   code: z.string(),
@@ -218,9 +336,12 @@ const shared = {
   images: strings,
   alt_text: strings,
   references: strings,
-  tracking_url: z.string().refine(validateTracking),
+  tracking_url: z.string().nullable(),
+  cta_text: text.optional(),
 }
-export const Payload = z.discriminatedUnion('channel', [
+// Preserve read access to immutable historical payloads. Only current links pass
+// admission for new versions and the independent preflight digest check.
+const StoredPayload = z.discriminatedUnion('channel', [
   z.object({
     ...shared,
     channel: z.literal('wordpress'),
@@ -245,7 +366,7 @@ export const Payload = z.discriminatedUnion('channel', [
     ...shared,
     channel: z.literal('facebook_page'),
     message: z.string(),
-    link: z.string(),
+    link: z.string().nullable(),
     photo: id,
     caption: z.string(),
   }),
@@ -275,8 +396,122 @@ export const Payload = z.discriminatedUnion('channel', [
     cta: z.string(),
   }),
 ])
+export const Payload = StoredPayload.refine(
+  (p) => p.tracking_url === null || validateTracking(p.tracking_url),
+)
 export type Payload = z.infer<typeof Payload>
+export function plainBody(html: string) {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?p>/gi, '')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&')
+}
+export function editableCopy(p: Payload): ContentRevision {
+  const strip = (title: string, raw: string) => {
+    const body = raw.replaceAll(p.tracking_url ?? p.cta_text ?? '', '').trim()
+    return { title, body: body.startsWith(title + '\n') ? body.slice(title.length + 1) : body }
+  }
+  switch (p.channel) {
+    case 'wordpress':
+      return { title: p.title, body: plainBody(p.body_html) }
+    case 'x':
+      return strip(p.alt_text[0] ?? '', p.text)
+    case 'facebook_page':
+      return strip(p.caption, p.message)
+    case 'facebook_group':
+    case 'facebook_profile':
+      return strip(p.intro, p.body)
+    case 'catalogue':
+      return { title: p.cover, body: p.sections.join('\n') }
+    case 'email':
+      return {
+        title: p.subject,
+        body: p.body.replaceAll(p.tracking_url ?? p.cta_text ?? '', '').trim(),
+      }
+  }
+}
+// Check the published words, not serialized JSON (where a newline becomes a literal "\n")
+// or metadata such as alt text and the specification table.
+export function hasAftermarketStatement(payload: Payload) {
+  const copy =
+    payload.channel === 'x'
+      ? payload.text
+      : payload.channel === 'facebook_page'
+        ? payload.message
+        : Object.values(editableCopy(payload)).join('\n')
+  return /\b(Compatible|Replacement)\b/i.test(
+    copy.replaceAll(payload.tracking_url ?? payload.cta_text ?? '', ''),
+  )
+}
+// The editor never owns the tracking link. Preview and persistence use the same projection.
+export function revisionPayload(
+  base: Payload,
+  input: ContentRevision,
+  tracking_url: string | null,
+  cta_text = base.cta_text ?? 'DM us for quote & spec sheet',
+): Payload {
+  const footer = tracking_url ?? cta_text
+  const title = input.title.trim()
+  const body = input.body.trim().replace(/\r\n?/g, '\n')
+  const shared = { tracking_url, cta_text, alt_text: base.images.map(() => title) }
+  const linked = body + '\n' + footer
+  switch (base.channel) {
+    case 'wordpress': {
+      const html = body
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;')
+        .replaceAll('\n', '<br>')
+      return {
+        ...base,
+        ...shared,
+        title,
+        seo_title: title,
+        meta_description: body,
+        body_html: '<p>' + html + '</p>',
+        cta: footer,
+      }
+    }
+    case 'x': {
+      // X has no separate title field. The opening line is part of the post.
+      const copy = title + '\n' + body + '\n'
+      const weighted_length = Array.from(tracking_url ? copy : copy + footer).reduce(
+        (n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1),
+        tracking_url ? 23 : 0,
+      )
+      return { ...base, ...shared, text: copy + footer, weighted_length }
+    }
+    case 'facebook_page':
+      return {
+        ...base,
+        ...shared,
+        caption: title,
+        message: title + '\n' + linked,
+        link: tracking_url,
+      }
+    case 'facebook_group':
+    case 'facebook_profile':
+      return { ...base, ...shared, intro: title, body: linked }
+    case 'catalogue':
+      return {
+        ...base,
+        ...shared,
+        cover: title,
+        sections: body.split('\n'),
+        contact_cta: footer,
+      }
+    case 'email':
+      return { ...base, ...shared, subject: title, body: linked, cta: footer }
+  }
+}
 export const Product = ProductInput.extend({
+  archived: z.boolean().default(false),
   product_id: id,
   version_id: id,
   version_no: z.number(),
@@ -285,7 +520,12 @@ export const Product = ProductInput.extend({
 }).strip()
 export type Product = z.infer<typeof Product>
 export const Media = z.object({
+  archived: z.boolean().default(false),
   kind: z.enum(['original', 'derived']),
+  product_ids: z.array(id).default([]),
+  parents: z.array(id).default([]),
+  channels: z.array(id).nullish(),
+  regions: z.array(id).nullish(),
   version_id: id,
   sha256: id,
   mime: text,
@@ -324,9 +564,9 @@ export const Content = z.object({
   channel: Channel,
   account_id: id,
   action: z.enum(['publish', 'export']),
-  payload: Payload,
+  payload: StoredPayload,
   payload_hash: id,
-  tracking_url: z.string(),
+  tracking_url: z.string().nullable(),
   evidence_map: z.array(Evidence),
   visual: z.object({ label: text, layout: text, assets: strings }),
   approval_id: id.nullable(),
@@ -335,8 +575,17 @@ export const Content = z.object({
 export type Content = z.infer<typeof Content>
 export const Attempt = z.object({
   attempt_id: id,
+  submitted_at: z.string(),
   content_version_id: id,
-  status: z.enum(['pending_receipt', 'succeeded', 'failed', 'draft_fallback']),
+  scheduled_for: z.string().nullable().default(null),
+  status: z.enum([
+    'scheduled',
+    'pending_receipt',
+    'succeeded',
+    'failed',
+    'draft_fallback',
+    'cancelled',
+  ]),
   phase: text,
   scenario: Scenario,
   external_post_id: text.nullable(),
@@ -359,10 +608,21 @@ export const Audit = z.object({
 export const page = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), next_cursor: z.string().nullable() })
 export const Responses = {
+  authStatus: z.object({ authenticated: z.boolean() }),
+  ok: z.object({ ok: z.literal(true) }),
+  me: Member.extend({ workspace_settings: Settings, auth_mode: z.enum(['session', 'demo']) }),
+  users: z.array(Member),
+  settings: Settings,
+  connections: z.array(Connection),
+  connection: Connection,
+  archived: z.object({ archived: z.boolean() }),
   connectorStatus: z.strictObject({
     mode: z.enum(['mock', 'live']),
     facebook_page: z.strictObject({ ready: z.boolean() }),
-    x: z.strictObject({ ready: z.boolean(), auth_mode: z.enum(['oauth1', 'oauth2']).nullable() }),
+    x: z.strictObject({
+      ready: z.boolean(),
+      auth_mode: z.enum(['oauth1', 'oauth2']).nullable(),
+    }),
     wordpress: z.strictObject({ ready: z.literal(false) }),
   }),
   preview: z.string(),
@@ -370,6 +630,7 @@ export const Responses = {
   packs: page(IndustryPack),
   pack: IndustryPack,
   product: Product,
+  productExtract: ProductExtractResult,
   products: page(Product),
   media: page(Media),
   asset: Media,

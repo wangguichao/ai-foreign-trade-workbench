@@ -8,7 +8,7 @@ import {
 } from '@aws-sdk/client-s3'
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import type { VisualRequest } from '@ftw/contracts'
+import { Channel, type VisualRequest } from '@ftw/contracts'
 import {
   generateImage,
   type ImageInput,
@@ -16,6 +16,8 @@ import {
   reset,
   type Scope,
   asset,
+  assets,
+  bindProductMedia,
   Fault,
   requireThat,
   Session,
@@ -116,10 +118,64 @@ async function storeImage(scope: Scope, store: Storage, file?: Upload) {
     height_px,
   }
 }
-export async function upload(s: Session, store: Storage, file?: Upload) {
+// Only for a new immutable version. Later decisions go through review() to reset approvals.
+async function approveNewMedia(
+  s: Session,
+  version: string,
+  license_ref: string,
+  channels: string[],
+  regions: string[],
+  expires?: Date,
+) {
+  const now = Date.now()
+  const limit = now + 3650 * 86400000
+  await s.insert(
+    'rights_reviews',
+    {
+      review_id: uid(),
+      media_version_id: version,
+      license_ref,
+      channels,
+      regions,
+      valid_from: new Date(now - 60000),
+      valid_to: new Date(Math.min(limit, expires?.getTime() ?? limit)),
+      decision: 'approved',
+    },
+    'entity',
+  )
+}
+
+async function inheritRights(s: Session, version: string, ids: string[]) {
+  if (!ids.length) return 'pending_review'
+  // assets() applies revocations, expiry and scope restrictions across the entire lineage.
+  const parents = (await assets(s)).filter((a) => ids.includes(a.version_id))
+  if (parents.length !== ids.length || parents.some((a) => a.rights_status !== 'approved'))
+    return 'pending_review'
+  const intersection = (key: 'channels' | 'regions') =>
+    parents[0][key].filter((value) => parents.every((a) => a[key].includes(value)))
+  const channels = intersection('channels')
+  const regions = intersection('regions')
+  if (!channels.length || !regions.length) return 'pending_review'
+
+  const { expires } = await s.one<{ expires: Date | null }>(
+    `SELECT min(valid_to) AS expires FROM (
+       SELECT DISTINCT ON (media_version_id) valid_to FROM rights_reviews
+       WHERE @e AND media_version_id = ANY(?::text[])
+       ORDER BY media_version_id, created_at DESC
+     ) latest`,
+    ids,
+  )
+  if (!expires || expires.getTime() <= Date.now()) return 'pending_review'
+  await approveNewMedia(s, version, 'AI棚拍派生 · 沿用来源图确认', channels, regions, expires)
+  return 'approved'
+}
+
+export async function upload(s: Session, store: Storage, file?: Upload, productId?: string) {
   const row = await storeImage(s.scope, store, file)
-  await s.insert('media_versions', { ...row, kind: 'original', source_ref: '演示上传' }, 'entity')
-  await s.audit('media.upload', row.version_id, 'pending_review')
+  await s.insert('media_versions', { ...row, kind: 'original', source_ref: '商品图上传' }, 'entity')
+  await approveNewMedia(s, row.version_id, '上传人自确 · 自有商品素材', Channel.options, ['us'])
+  if (productId) await bindProductMedia(s, productId, [row.version_id])
+  await s.audit('media.upload', row.version_id, 'approved')
   return asset(s, row.version_id)
 }
 
@@ -185,7 +241,7 @@ export async function prepareVisual(reader: Session, store: Storage, input: Visu
     return {
       discard: () => discardObjects(store, row.object_ref),
       write: async (s: Session) => {
-        await visualSources(s, input)
+        const { productId, unbound } = await visualSources(s, input)
         await s.insert(
           'media_versions',
           { ...row, kind: 'derived', source_ref: 'AI生图 · ' + result.model },
@@ -198,13 +254,15 @@ export async function prepareVisual(reader: Session, store: Storage, input: Visu
             'entity',
           )
         }
+        await bindProductMedia(s, productId, [...unbound, row.version_id])
+        const status = await inheritRights(s, row.version_id, input.reference_asset_ids)
         const previous = await s.rows<{ version_id: string }>(
           'SELECT version_id FROM content_versions WHERE @s AND product_version_id=? AND channel=?',
           input.product_version_id,
           input.channel,
         )
         for (const prior of previous) await reset(s, 'c.version_id=?', prior.version_id)
-        await s.audit(result.live ? 'ai.visual' : 'mock.visual', row.version_id, 'pending_review', {
+        await s.audit(result.live ? 'ai.visual' : 'mock.visual', row.version_id, status, {
           version_id: input.product_version_id,
           evidence_ref: JSON.stringify({
             channel: input.channel,

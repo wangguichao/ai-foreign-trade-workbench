@@ -1,11 +1,11 @@
 import { useEffect, useState, useRef } from 'react'
 import type { Api } from './api'
 import type { Attempt } from './labels'
-import type { Channel } from '@ftw/contracts'
+import type { Content } from '@ftw/contracts'
 
 export function useAttempts(api: Api, open: boolean, enabled: boolean) {
   const [items, setItems] = useState<Attempt[]>([])
-  const [channels, setChannels] = useState<Record<string, Channel>>({})
+  const [contents, setContents] = useState<Record<string, Content>>({})
   const [failure, setFailure] = useState(false)
   const [ready, setReady] = useState(false)
   const [revision, refresh] = useState(0)
@@ -43,16 +43,16 @@ export function useAttempts(api: Api, open: boolean, enabled: boolean) {
   useEffect(() => {
     if (!open) return
     let active = true
-    const missing = items.filter((row) => !channels[row.content_version_id])
+    const missing = items.filter((row) => !contents[row.content_version_id])
     if (!missing.length) return
     void Promise.all(
       missing.map(async (row) => {
         const content = await api('contents/' + row.content_version_id, 'content')
-        return [content.version_id, content.channel] as const
+        return [content.version_id, content] as const
       }),
     )
       .then((entries) => {
-        if (active) setChannels((previous) => ({ ...previous, ...Object.fromEntries(entries) }))
+        if (active) setContents((previous) => ({ ...previous, ...Object.fromEntries(entries) }))
       })
       .catch(() => {
         if (active) setFailure(true)
@@ -60,7 +60,7 @@ export function useAttempts(api: Api, open: boolean, enabled: boolean) {
     return () => {
       active = false
     }
-  }, [api, open, items, channels])
+  }, [api, open, items, contents])
   function update(result: Attempt) {
     generation.current++
     setItems((previous) => [
@@ -68,5 +68,5 @@ export function useAttempts(api: Api, open: boolean, enabled: boolean) {
       ...previous.filter((row) => row.attempt_id !== result.attempt_id),
     ])
   }
-  return { items, channels, ready, failure, update, retry: () => refresh((value) => value + 1) }
+  return { items, contents, ready, failure, update, retry: () => refresh((value) => value + 1) }
 }

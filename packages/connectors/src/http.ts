@@ -1,7 +1,7 @@
 import type { Target, Receipt } from './types'
 
 export type Account = { id: string; name?: string }
-export type Failure = 'unauthorized' | 'timeout'
+export type Failure = 'unauthorized' | 'timeout' | 'x_media_scope_missing'
 export async function request<T extends object>(
   url: string,
   authorization: string,
@@ -9,6 +9,7 @@ export async function request<T extends object>(
   body?: FormData | object,
   meta = false,
   renew?: () => Promise<string | null>,
+  forbidden: Failure = 'unauthorized',
 ): Promise<T | Failure> {
   try {
     const json = body && !(body instanceof FormData)
@@ -26,8 +27,9 @@ export async function request<T extends object>(
       void response.body?.cancel().catch(() => {})
       if (response.status === 401 && renew) {
         const next = await renew()
-        if (next) return request<T>(url, next, timeout, body, meta)
+        if (next) return request<T>(url, next, timeout, body, meta, undefined, forbidden)
       }
+      if (response.status === 403) return forbidden
       return 'unauthorized'
     }
     const data = await response.json()
@@ -62,7 +64,10 @@ export function receipt(t: Target, id: string, url: string): Receipt {
 }
 // Match a full query value, never a version prefix. Ambiguous results stay pending.
 export function matches(t: Target, text?: string) {
-  if (typeof text !== 'string' || !t.tracking_url || !URL.canParse(t.tracking_url)) return false
+  if (typeof text !== 'string' || !t.tracking_url) return false
+  if (/^content_version_id=[a-z0-9_-]+$/.test(t.tracking_url))
+    return text.split(/\s+/).includes(t.tracking_url)
+  if (!URL.canParse(t.tracking_url)) return false
   const version = new URL(t.tracking_url).searchParams.get('content_version_id')
   for (const link of text.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
     const candidate = link.replace(/[.,!;)]+$/, '')

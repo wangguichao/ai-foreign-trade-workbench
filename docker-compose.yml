@@ -3,6 +3,7 @@ x-database: &database
   DATABASE_URL: postgresql://ftw:${POSTGRES_PASSWORD:-demo-local-postgres}@postgres:5432/ftw
 x-services: &services
   <<: *database
+  AUTH_MODE: ${AUTH_MODE:-session}
   REDIS_HOST: redis
   REDIS_PORT: "6379"
   CHANNEL_PUBLISH_MODE: ${CHANNEL_PUBLISH_MODE:-mock}
@@ -68,7 +69,11 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    environment: *database
+    environment:
+      <<: *database
+      AUTH_MODE: ${AUTH_MODE:-session}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -39,6 +39,7 @@ function codec(env: Env, provider: string, fingerprint: string) {
   }
   return {
     encrypt,
+    decrypt,
     decode(row: Row): OAuthTokens {
       return {
         accessToken: decrypt('access', row.access_token_enc),
@@ -59,12 +60,12 @@ async function read(sql: SQL, provider: string, fingerprint: string, env: Env) {
 }
 
 // API status stays read-only and never performs an exchange or returns token data.
-export async function storedConnectorStatus(sql: SQL, env: Env = process.env) {
+export async function storedConnectorStatus(sql: SQL, env: Env = process.env, namespace = '') {
   const status = connectorStatus(env)
   const x = status.x.ready && xConfig(env)
   if (x && x.auth.mode === 'oauth2' && x.auth.clientId && x.auth.refreshToken) {
     try {
-      await read(sql, 'x', xOAuthFingerprint(x), env)
+      await read(sql, 'x' + namespace, xOAuthFingerprint(x), namespace ? process.env : env)
     } catch {
       status.x.ready = false
     }
@@ -72,12 +73,21 @@ export async function storedConnectorStatus(sql: SQL, env: Env = process.env) {
   return status
 }
 
-export function oauthTokenStore(db: Database, env: Env = process.env): OAuthTokenStore {
+export function credentialsCodec(scope: string, env: Env = process.env) {
+  return codec(env, 'channel_credentials:' + scope, scope)
+}
+export function oauthTokenStore(
+  db: Database,
+  env: Env = process.env,
+  namespace = '',
+): OAuthTokenStore {
   return {
     load(provider, fingerprint) {
+      provider += namespace
       return db.transaction((sql) => read(sql, provider, fingerprint, env))
     },
     async refresh(provider, fingerprint, seed, exchange) {
+      provider += namespace
       try {
         return await db.transaction(async (sql) => {
           const { encrypt, decode } = codec(env, provider, fingerprint)

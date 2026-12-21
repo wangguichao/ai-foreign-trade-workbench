@@ -12,7 +12,7 @@ export function mock(remote: Remote, mode = process.env.CHANNEL_PUBLISH_MODE || 
       const receipt = {
         ...t,
         external_post_id: '000-' + t.attempt_id,
-        external_url: 'https://example.invalid/mock/' + t.attempt_id,
+        external_url: '/v1/publish-attempts/' + t.attempt_id,
         receipt_ref: 'mock-' + t.attempt_id,
       }
       await remote.write(receipt)

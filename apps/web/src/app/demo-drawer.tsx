@@ -98,6 +98,7 @@ export function DemoDrawer({
           </div>
         )}
         <h3>演示身份切换</h3>
+        <small>默认负责人可独立完成从建档到发布的全部步骤。其他岗位用于团队协作演练。</small>
         {(Object.keys(roles) as Role[]).map((value) => (
           <button
             className="choice"
@@ -142,7 +143,7 @@ export function DemoDrawer({
         <button disabled={running || access.owner} onClick={() => void test(false)}>
           测试当前岗位越权锁版（403 拦截与审计留痕）
         </button>
-        {access.owner && <small>负责人已有确认权限，请切换到其他岗位。</small>}
+        {access.owner && <small>仅其他岗位可演练越权锁版。</small>}
         {result && (
           <p role="status" className="note">
             {result}

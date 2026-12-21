@@ -19,7 +19,7 @@ import {
 
 const binary = Buffer.from([0, 255, 10, 127, 2, 0, 0])
 function target(channel: 'facebook_page' | 'x', withPhoto = true): Target {
-  const tracking_url = tracking(channel, 'demo', 'p', 'cv_18')
+  const tracking_url = tracking(channel, 'demo', 'p', 'cv_18', 'https://shop.test/p/')
   const common = {
     tracking_url,
     locale: 'en',
@@ -307,7 +307,7 @@ test('X • 401 rotates once, reuses the new pair and keeps the queue bound to u
   assert(calls[0].auth === 'Bearer ' + env.X_OAUTH2_ACCESS_TOKEN)
   assert(calls[2].auth === 'Bearer ' + access)
   reply({}, 403)
-  assert.equal(await x.submit(target('x')), 'unauthorized')
+  assert.equal(await x.submit(target('x')), 'x_media_scope_missing')
   assert(calls[3].auth === 'Bearer ' + access)
   assert.equal(calls.length, 4)
   reply({}, 401)

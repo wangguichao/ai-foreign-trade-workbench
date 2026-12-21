@@ -19,7 +19,7 @@ export type Target = {
   account_id: string
   channel: Channel
   payload_hash: string
-  tracking_url: string
+  tracking_url: string | null
   action: string
   scenario: Scenario
   payload?: Payload
@@ -39,6 +39,6 @@ export interface Connector {
   submit(
     target: Target,
     afterUpload?: (mediaId: string) => Promise<boolean>,
-  ): Promise<Receipt | 'timeout' | 'unauthorized'>
+  ): Promise<Receipt | 'timeout' | 'unauthorized' | 'x_media_scope_missing'>
   lookup(target: Target): Promise<Receipt | null>
 }

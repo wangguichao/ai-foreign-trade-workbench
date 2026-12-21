@@ -6,6 +6,7 @@ import { facebookPage } from './facebook-page'
 import { xConnector } from './x'
 export type { Target, Receipt, Connector, Remote, OAuthTokenStore, OAuthTokens } from './types'
 export { mock } from './mock'
+export { testIdentity, configured } from './identity'
 export { connectorStatus, destinationDigest, xOAuthFingerprint, xConfig } from './config'
 
 export function socialChannels(env: Env, tokenStore?: OAuthTokenStore) {

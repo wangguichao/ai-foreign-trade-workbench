@@ -76,7 +76,12 @@ export function destinationDigest(channel: Channel, env: Env = process.env) {
     : x
       ? x.auth.mode === 'oauth1'
         ? [x.api, x.auth.mode, x.upload, x.user, x.auth.token]
-        : [x.api, 'oauth2', x.user, x.auth.clientId || x.auth.bearer]
+        : [
+            x.api,
+            'oauth2',
+            x.user,
+            x.auth.clientId && x.auth.refreshToken ? xOAuthFingerprint(x) : x.auth.bearer,
+          ]
       : 'disabled'
   return createHash('sha256')
     .update(JSON.stringify([channel, destination]))

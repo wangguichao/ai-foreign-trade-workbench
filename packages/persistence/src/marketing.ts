@@ -3,6 +3,10 @@ import {
   type VisualRequest,
   type Approval,
   type Content,
+  type ContentRevision,
+  Payload,
+  revisionPayload,
+  hasAftermarketStatement,
   type Data,
   packId,
   tracking,
@@ -10,7 +14,8 @@ import {
 export { aiStatus, AiError, generateImage, type ImageInput } from '@ftw/ai'
 import { sanitize, generateText, checkCopy, aiStatus } from '@ftw/ai'
 import { hash, requireThat, Session, uid } from './db'
-import { current, asset, packs, reset } from './catalog'
+import { settings } from './settings'
+import { current, asset, assets, bindProductMedia, packs, reset } from './catalog'
 type DraftBody = ReturnType<typeof Draft.parse>
 type Locked = Content & { campaign_id: string; superseded: boolean }
 export async function content(s: Session, id: string) {
@@ -80,7 +85,8 @@ async function verifiedSnapshot(
 ) {
   const { product, pack } = await snapshot(s, input.product_version_id)
   requireThat(
-    product.version_id === input.product_version_id &&
+    !product.archived &&
+      product.version_id === input.product_version_id &&
       pack &&
       product.pack_version_id === input.pack_version_id,
     409,
@@ -88,12 +94,38 @@ async function verifiedSnapshot(
   )
   return { product, pack }
 }
+// Older uploads can be claimed on first use. Recheck the full lineage under the
+// entity lock before binding, since another product may claim it during generation.
+async function productSources(s: Session, productId: string, ids: string[]) {
+  const byId = new Map((await assets(s)).map((item) => [item.version_id, item]))
+  const unbound: string[] = []
+  const checked = new Set<string>()
+  function source(id: string) {
+    const item = byId.get(id)
+    requireThat(item, 403, 'scope_denied')
+    if (!checked.has(id)) {
+      checked.add(id)
+      if (!item.product_ids.length) unbound.push(id)
+      else requireThat(item.product_ids.includes(productId), 403, 'scope_denied')
+      item.parents.forEach(source)
+    }
+    return item
+  }
+  const items = ids.map(source)
+  requireThat(
+    items.every((i) => !i.archived),
+    409,
+    'media_archived',
+  )
+  return { items, unbound }
+}
+
 export async function visualSources(s: Session, input: VisualRequest) {
   const { product, pack } = await verifiedSnapshot(s, input)
+  const { items, unbound } = await productSources(s, product.product_id, input.reference_asset_ids)
   const references = []
   const external = aiStatus().image.ready
-  for (const id of input.reference_asset_ids) {
-    const a = await asset(s, id)
+  for (const a of items) {
     // This studio currently targets the US market. Never transmit unreviewed pixels.
     if (external)
       requireThat(
@@ -105,17 +137,23 @@ export async function visualSources(s: Session, input: VisualRequest) {
       )
     references.push({ object_ref: a.object_ref, sha256: a.sha256 })
   }
-  return { facts: sanitize(product.facts, pack), references }
+  return {
+    productId: product.product_id,
+    unbound,
+    facts: sanitize(product.facts, pack),
+    references,
+  }
 }
 async function draftSources(s: Session, input: DraftBody) {
   const state = await verifiedSnapshot(s, input)
-  for (const id of input.asset_version_ids) await asset(s, id)
+  const { unbound } = await productSources(s, state.product.product_id, input.asset_version_ids)
   for (const channel of input.channels)
     await s.one('SELECT account_id FROM connector_accounts WHERE @s AND channel=?', channel)
-  return state
+  return { ...state, unbound }
 }
 export async function prepareDrafts(s: Session, input: DraftBody) {
   const { product, pack } = await draftSources(s, input)
+  const { landing_url, cta_text } = await settings(s)
   const context = sanitize(product.facts, pack)
   return async () => {
     const generated = await Promise.all(
@@ -128,11 +166,22 @@ export async function prepareDrafts(s: Session, input: DraftBody) {
           version_id,
           input.asset_version_ids,
           input.campaign_id,
+          { landing_url, cta_text, brief: input.brief },
         ])
         return { channel, version_id, ...result }
       }),
     )
-    return { write: (writer: Session) => saveDrafts(writer, input, generated) }
+    return {
+      write: async (writer: Session) => {
+        const latest = await settings(writer)
+        requireThat(
+          latest.landing_url === landing_url && latest.cta_text === cta_text,
+          409,
+          'stale_product',
+        )
+        return saveDrafts(writer, input, generated)
+      },
+    }
   }
 }
 type Generated = Awaited<ReturnType<typeof generateText>> & {
@@ -142,7 +191,8 @@ type Generated = Awaited<ReturnType<typeof generateText>> & {
 async function saveDrafts(s: Session, input: DraftBody, generated: Generated[]) {
   const { product_version_id, pack_version_id, market, locale, campaign_id, asset_version_ids } =
     input
-  const { product, pack } = await draftSources(s, input)
+  const { product, pack, unbound } = await draftSources(s, input)
+  await bindProductMedia(s, product.product_id, unbound)
   const context = sanitize(product.facts, pack)
   const evidence_map = context.map((v) => ({ ...v, source_ref: product.facts[v.key].source_ref }))
   const draft_version_id = uid()
@@ -200,6 +250,62 @@ async function saveDrafts(s: Session, input: DraftBody, generated: Generated[]) 
   return { draft_version_id, contents }
 }
 type Loaded = Awaited<ReturnType<typeof content>>
+export async function reviseContent(s: Session, id: string, input: ContentRevision) {
+  const prior = await content(s, id)
+  const { product } = await verifiedSnapshot(s, prior)
+  requireThat(!prior.superseded, 409, 'stale_product')
+  const sensitive =
+    /sk-|bearer\s|password|secret|token|(?:api|private|access)[_ -]?key|authorization\s*:|gh[pousr]_|github_pat_|cost|成本|账号|收款|客户|联系|电话|邮箱|密钥|@|\.invalid\b|www\.|(?:https?|javascript|data|vbscript|file)\s*:|\b\d{11,}\b/i
+  for (const value of [input.title, input.body]) {
+    const unsafe = Array.from(value).some((ch) => {
+      const code = ch.charCodeAt(0)
+      return (code < 32 && ch !== '\n' && ch !== '\r') || (code >= 127 && code <= 159)
+    })
+    const normalized = value.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g, '')
+    requireThat(!unsafe && !sensitive.test(normalized), 422, 'unsafe_copy')
+  }
+  requireThat(!/[\r\n]/.test(input.title), 422, 'unsafe_copy')
+  const {
+    channel,
+    account_id,
+    action,
+    product_version_id,
+    pack_version_id,
+    draft_version_id,
+    visual,
+  } = prior
+  const version_id = uid()
+  const { landing_url, cta_text } = await settings(s)
+  const tracking_url = tracking(
+    channel,
+    prior.campaign_id,
+    product.product_id,
+    version_id,
+    landing_url,
+  )
+  const payload = Payload.parse(revisionPayload(prior.payload, input, tracking_url, cta_text))
+  const row = {
+    version_id,
+    product_version_id,
+    pack_version_id,
+    draft_version_id,
+    channel,
+    account_id,
+    action,
+    visual,
+    target_type: channel,
+    locale: payload.locale,
+    payload,
+    tracking_url,
+  }
+  await reset(s, 'c.version_id=?', id)
+  await s.insert('content_versions', {
+    ...row,
+    payload_hash: digest({ ...row, market: prior.market }),
+  })
+  await s.audit('content.revise', version_id, 'ok', { version_id, previous_version_id: id })
+  return content(s, version_id)
+}
 async function findings(s: Session, c: Loaded, translated: boolean) {
   const { product, pack } = await snapshot(s, c.product_version_id)
   const issues: Data<'report'>['findings'] = []
@@ -207,33 +313,33 @@ async function findings(s: Session, c: Loaded, translated: boolean) {
     issues.push({ code, path, owner, resolution, severity: 'block', evidence_ref: c.version_id })
   }
   if (
+    product.archived ||
     c.superseded ||
     product.version_id !== c.product_version_id ||
     product.pack_version_id !== c.pack_version_id
   )
     block('stale_product', 'version')
+  const store = await settings(s)
   if (
+    (!c.tracking_url && c.payload.cta_text !== store.cta_text) ||
     c.payload_hash !== digest(c) ||
-    c.tracking_url !== tracking(c.channel, c.campaign_id, product.product_id, c.version_id)
+    c.tracking_url !==
+      tracking(c.channel, c.campaign_id, product.product_id, c.version_id, store.landing_url)
   )
     block('digest_mismatch', 'payload')
   for (const task of product.tasks)
     block('missing_fact', task.field_key, task.owner_id, '补齐已核实依据')
   if (!translated) block('translation_unverified', 'translation', '负责人', '核对译文与依据')
-  for (const code of checkCopy(
-    pack,
-    product.shared_banned_terms,
-    c.payload,
-    product.flags.aftermarket,
-  ))
+  // Validate the aftermarket declaration separately against both plain copy and its source.
+  for (const code of checkCopy(pack, product.shared_banned_terms, c.payload, false))
     block(code, 'payload')
   if (
     pack.pack_code === 'auto' &&
     product.flags.aftermarket &&
-    !/\b(Compatible|Replacement)\b/i.test(
+    (!/\b(Compatible|Replacement)\b/i.test(
       c.evidence_map.find((v) => v.key === 'aftermarket_statement')?.translation || '',
-    ) &&
-    !issues.some((v) => v.code === 'aftermarket_statement')
+    ) ||
+      !hasAftermarketStatement(c.payload))
   )
     block('aftermarket_statement', 'aftermarket_statement')
   if (
@@ -250,6 +356,7 @@ async function findings(s: Session, c: Loaded, translated: boolean) {
   for (const id of c.payload.images) {
     const a = await asset(s, id)
     if (
+      a.archived ||
       a.rights_status !== 'approved' ||
       !a.channels.includes(c.channel) ||
       !a.regions.includes(c.market)
