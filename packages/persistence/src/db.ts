@@ -53,10 +53,40 @@ export const demo = {
   workspace: 'B2B',
 }
 export type Scope = typeof demo
+const decisions = ['dashboard.read', 'compliance.read']
+const accounting = ['finance', 'compliance.export']
 export const actions: Record<Role, string[]> = {
-  资料员: ['read', 'catalog', 'upload', 'audit'],
-  运营: ['read', 'upload', 'generate', 'check', 'publish', 'audit'],
+  资料员: [...decisions, 'read', 'catalog', 'upload', 'audit', 'document', 'milestone.accept'],
+  运营: [
+    ...decisions,
+    'read',
+    'upload',
+    'generate',
+    'check',
+    'publish',
+    'audit',
+    'inquiry',
+    'quote',
+    'document',
+    'milestone.accept',
+    'order.create',
+    'fulfillment',
+  ],
   负责人: [
+    ...decisions,
+    ...accounting,
+    'finance.decide',
+    'compliance.manage',
+    'document',
+    'milestone.accept',
+    'order.create',
+    'fulfillment',
+    'shipment.release',
+    'inquiry',
+    'quote',
+    'message.approve',
+    'quote.approve',
+    'quote.confirm',
     'connections',
     'read',
     'catalog',
@@ -68,8 +98,8 @@ export const actions: Record<Role, string[]> = {
     'publish',
     'audit',
   ],
-  管理员: ['read', 'connections', 'audit'],
-  财务: ['audit'],
+  管理员: [...decisions, 'compliance.manage', 'read', 'connections', 'audit'],
+  财务: [...decisions, ...accounting, 'audit'],
 }
 export type Actor = {
   scope: Scope

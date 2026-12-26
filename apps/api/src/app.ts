@@ -1,4 +1,7 @@
 import 'reflect-metadata'
+import { InquiryApi } from './inquiry-api'
+import { FulfillmentApi } from './fulfillment-api'
+import { FinanceApi } from './finance-api'
 import {
   Controller,
   Module,
@@ -164,6 +167,78 @@ async function mediaProduct(s: Session, r: Request) {
   return productId
 }
 
+export type RequestRunner = (
+  r: Request,
+  action: string,
+  schema: z.ZodType,
+  work: Work | Staged,
+) => ReturnType<typeof run>
+async function run(
+  db: Database,
+  r: Request,
+  action: string,
+  schema: z.ZodType,
+  work: Work | Staged,
+) {
+  const { actor, allowed } = identity(r)
+  let discard: Prepared['discard']
+  try {
+    if (action === 'connections')
+      requireThat(actor.role === '负责人' || actor.role === '管理员', 403, 'scope_denied')
+    if (['message.approve', 'quote.approve', 'quote.confirm', 'shipment.release'].includes(action))
+      requireThat(actor.role === '负责人', 403, 'scope_denied')
+    let write: Work
+    if (typeof work === 'function') write = work
+    else {
+      const generate = await db.transaction(async (sql) => {
+        await sql.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+        const reader = new Session(sql, actor)
+        requireThat(allowed, 403, 'scope_denied')
+        await reader.one(
+          'SELECT 1 FROM role_grants WHERE @s AND user_id=? AND role_id=? AND action=?',
+          reader.userId,
+          actor.role,
+          action,
+        )
+        return work.prepare(reader)
+      })
+      const prepared = await generate()
+      write = prepared.write
+      discard = prepared.discard
+    }
+    return await db.transaction(async (sql) => {
+      const s = new Session(sql, actor)
+      if (r.method === 'POST') {
+        await s.lock()
+        if (actor.sessionId)
+          requireThat(
+            (await authenticate(s, tokenOf(r)))?.session_id === actor.sessionId,
+            401,
+            'auth_required',
+          )
+      }
+      requireThat(
+        allowed && (action === 'account' || (await s.permitted(action))),
+        403,
+        'scope_denied',
+      )
+      const data = await write(s)
+      const parsed = schema.safeParse(JSON.parse(JSON.stringify(data)))
+      if (!parsed.success) throw new Fault(500, 'response_contract')
+      // From here COMMIT may already have reached the database. Never delete on uncertain commit.
+      discard = undefined
+      return { request_id: actor.request, data: parsed.data }
+    })
+  } catch (e) {
+    await discard?.()
+    const f = failure(e)
+    await db.transaction((sql) =>
+      new Session(sql, actor).audit(action, null, 'denied', { reason_code: f.code }),
+    )
+    throw new Rejected(f, actor.request)
+  }
+}
+
 @Controller('v1')
 class Api {
   constructor(@Inject('deps') private deps: Dependencies) {}
@@ -184,64 +259,7 @@ class Api {
     }
     requireThat(++window.count <= 30, 429, 'login_rate')
   }
-  private async run(r: Request, action: string, schema: z.ZodType, work: Work | Staged) {
-    const { actor, allowed } = identity(r)
-    const db = this.deps.db
-    let discard: Prepared['discard']
-    try {
-      if (action === 'connections')
-        requireThat(actor.role === '负责人' || actor.role === '管理员', 403, 'scope_denied')
-      let write: Work
-      if (typeof work === 'function') write = work
-      else {
-        const generate = await db.transaction(async (sql) => {
-          await sql.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
-          const reader = new Session(sql, actor)
-          requireThat(allowed, 403, 'scope_denied')
-          await reader.one(
-            'SELECT 1 FROM role_grants WHERE @s AND user_id=? AND role_id=? AND action=?',
-            reader.userId,
-            actor.role,
-            action,
-          )
-          return work.prepare(reader)
-        })
-        const prepared = await generate()
-        write = prepared.write
-        discard = prepared.discard
-      }
-      return await db.transaction(async (sql) => {
-        const s = new Session(sql, actor)
-        if (r.method === 'POST') {
-          await s.lock()
-          if (actor.sessionId)
-            requireThat(
-              (await authenticate(s, tokenOf(r)))?.session_id === actor.sessionId,
-              401,
-              'auth_required',
-            )
-        }
-        requireThat(
-          allowed && (action === 'account' || (await s.permitted(action))),
-          403,
-          'scope_denied',
-        )
-        const data = await write(s)
-        const parsed = schema.safeParse(JSON.parse(JSON.stringify(data)))
-        if (!parsed.success) throw new Fault(500, 'response_contract')
-        // From here COMMIT may already have reached the database. Never delete on uncertain commit.
-        discard = undefined
-        return { request_id: actor.request, data: parsed.data }
-      })
-    } catch (e) {
-      await discard?.()
-      const f = failure(e)
-      await db.transaction((sql) =>
-        new Session(sql, actor).audit(action, null, 'denied', { reason_code: f.code }),
-      )
-      throw new Rejected(f, actor.request)
-    }
-  }
+  private readonly run: RequestRunner = (...args) => run(this.deps.db, ...args)
   @Get('auth/status') statusAuth(@Req() r: Request) {
     return { request_id: uid(), data: { authenticated: !!principal.get(r) } }
   }
@@ -574,7 +592,13 @@ class Api {
   }
 }
 export async function app(deps: Dependencies) {
-  @Module({ controllers: [Api], providers: [{ provide: 'deps', useValue: deps }] })
+  @Module({
+    controllers: [Api, InquiryApi, FulfillmentApi, FinanceApi],
+    providers: [
+      { provide: 'deps', useValue: deps },
+      { provide: 'run', useValue: run.bind(null, deps.db) },
+    ],
+  })
   class Root {}
   const server = await NestFactory.create(Root, { logger: false, abortOnError: false })
   server.useGlobalFilters({

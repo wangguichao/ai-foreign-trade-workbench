@@ -7,6 +7,9 @@ import { PGlite } from '@electric-sql/pglite'
 import sharp from 'sharp'
 import supertest from 'supertest'
 import { app } from './app'
+import { inquiryFlow } from './inquiry-flow'
+import { fulfillmentFlow } from './fulfillment-flow'
+import { financeFlow } from './finance-flow'
 import {
   migrate,
   Session,
@@ -388,6 +391,13 @@ test('迁移、Nest /v1 与发布处理器 • 模拟对象存储和队列', asy
   }
   assert.equal((await pg.query('SELECT * FROM external_objects')).rows.length, 2)
   assert.equal((await pg.query("SELECT * FROM attempt_calls WHERE phase='submit'")).rows.length, 3)
+  await t.test('006 · 来源、买家、译稿与报价变更 §6 A', () =>
+    inquiryFlow(http, db, car, contents[1]),
+  )
+  await t.test('007 · 确认版转生产、发货放行与海外仓核销 §6 B', () => fulfillmentFlow(http, db))
+  await t.test('008 · 多币种核销、三层利润、独立核验与五场景举证', () =>
+    financeFlow(http, db, image.version_id),
+  )
   await t.test('微调追加、追踪与审批复位，拒绝越权、危险输入和旧稿', async () => {
     const old = contents[0]
     const path = 'contents/' + old.version_id

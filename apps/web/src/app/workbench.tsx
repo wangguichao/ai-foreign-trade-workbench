@@ -14,13 +14,22 @@ import { Lightbox } from './photo-viewer'
 import { MarketingStudio } from './marketing-studio'
 import { ProductCenter } from './product-center'
 import { PublishRecords } from './publish-records'
+import { InquiryCenter } from './inquiry-center'
+import { FulfillmentCenter } from './fulfillment-center'
 import { AuditCenter } from './audit-center'
 import { SettingsPanel } from './settings-panel'
+import { TodayDesk } from './today-desk'
+import { FinanceCenter } from './finance-center'
+import './finance.css'
 
 const modules = {
+  grid: ['今日决策', '按岗位查看待办、截止时间和原始依据。'],
   studio: ['AI 营销工作室', '选择商品和主图，逐渠道核对英文草稿并确认发布。'],
   products: ['商品中心', '维护商品规格与证据来源，供批发和零售团队共同使用。'],
   records: ['发布记录', '跟进各渠道的发布结果，遇到超时先查证平台回执。'],
+  quote: ['询盘与报价', '从买家原话追溯沟通依据，核对成本变化与交接条件。'],
+  truck: ['订单与仓配', '核对生产交接与发货放行，追踪海外仓库存和赔付到账。'],
+  wallet: ['资金与合规', '对照到账、费用与经营利润，跟进合规复核和举证。'],
   settings: ['店铺与渠道', '管理店铺信息、渠道授权、团队账号与个人密码。'],
   audit: ['团队与审计', '查看岗位分工，追溯每次确认、发布与拦截。'],
 }
@@ -185,17 +194,23 @@ function Shell({
           ))}
         </div>
         <nav aria-label="业务工作区">
-          {(Object.keys(modules) as Page[]).map((key) => (
-            <button
-              key={key}
-              aria-current={page === key ? 'page' : undefined}
-              onClick={() => navigate(key)}
-              disabled={switchingDisabled}
-            >
-              <Icon name={key} />
-              {modules[key][0]}
-            </button>
-          ))}
+          {(Object.keys(modules) as Page[])
+            .filter(
+              (key) => role !== '财务' || ['grid', 'wallet', 'audit', 'settings'].includes(key),
+            )
+            .filter((key) => key !== 'quote' || workspace.access.operator)
+            .filter((key) => key !== 'truck' || workspace.access.documents)
+            .map((key) => (
+              <button
+                key={key}
+                aria-current={page === key ? 'page' : undefined}
+                onClick={() => navigate(key)}
+                disabled={switchingDisabled}
+              >
+                <Icon name={key} />
+                {modules[key][0]}
+              </button>
+            ))}
         </nav>
         <svg className="waves" viewBox="0 0 210 126" fill="none" aria-hidden="true">
           {Array.from({ length: 12 }, (_, index) => (
@@ -251,6 +266,8 @@ function Shell({
             )
           ) : (
             <>
+              {page === 'grid' && <TodayDesk w={workspace} />}
+              {page === 'wallet' && <FinanceCenter w={workspace} />}
               {page === 'settings' && (
                 <SettingsPanel
                   workspace={workspace}
@@ -261,7 +278,13 @@ function Shell({
                 <MarketingStudio key={selection.productId} workspace={workspace} />
               )}
               {page === 'products' && <ProductCenter workspace={workspace} />}
+              {page === 'truck' && workspace.access.documents && (
+                <FulfillmentCenter workspace={workspace} />
+              )}
               {page === 'records' && <PublishRecords workspace={workspace} />}
+              {page === 'quote' && workspace.access.operator && (
+                <InquiryCenter workspace={workspace} />
+              )}
               {page === 'audit' && <AuditCenter key={workspace.auditKey} workspace={workspace} />}
             </>
           )}

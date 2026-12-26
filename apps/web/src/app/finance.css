@@ -1,0 +1,349 @@
+.money {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  --ivory: #fffdf6;
+}
+.money * {
+  min-width: 0;
+}
+.money .panel {
+  align-self: start;
+}
+.money .panel h2 {
+  flex-wrap: wrap;
+}
+.money .segments {
+  background: #e0ece8;
+}
+.money button[aria-pressed='true'] {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: white;
+}
+.money-tabs button {
+  font-size: 14px;
+  padding: 10px 15px;
+}
+.money .ledger-head {
+  color: white;
+  background: linear-gradient(115deg, #10433d, #13544b 70%, #176756);
+  padding: 22px 24px;
+  border: 0;
+}
+.money .ledger-head small,
+.money .ledger-head summary,
+.money .ledger-head span {
+  color: #d4ece5;
+}
+.ledger-head select {
+  color: var(--teal);
+  font-weight: 600;
+  width: auto;
+  max-width: 290px;
+  padding: 7px 12px;
+  background: var(--ivory);
+}
+.ledger-head strong {
+  font-size: 30px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: #fff;
+}
+.ledger-head p {
+  color: #ffdfa2;
+  font-size: 13px;
+}
+.ledger-head .row {
+  max-width: 100%;
+}
+.ledger-layers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.ledger-layers > div {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+}
+.ledger-layers > div + div {
+  padding-left: 24px;
+  border-left: 1px solid #ffffff3b;
+}
+.ledger-layers > div:last-child strong {
+  color: #acf3c8;
+}
+.ledger-layers span {
+  font-size: 13px;
+}
+.money-columns,
+.day-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.money-columns.evidence {
+  grid-template-columns: minmax(0, 0.76fr) minmax(0, 1.24fr);
+}
+.money .safe-bank {
+  background: var(--ivory);
+  border-color: #e7dec6;
+}
+.money .safety {
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: #fcf2d9;
+  color: #794e11;
+  line-height: 1.65;
+}
+.money .ledger-row {
+  border-top: 1px solid #e3ebe7;
+  padding-top: 14px;
+  gap: 9px;
+}
+.money .ledger-row b,
+.money .bank-track b {
+  color: var(--teal);
+}
+.money details summary {
+  font-weight: 600;
+  padding: 5px 0;
+}
+.ledger-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 8px 0;
+}
+.money .ledger-fields label {
+  margin: 0;
+}
+.money .ledger-fields button {
+  min-height: 40px;
+}
+.money input,
+.money select {
+  max-width: 100%;
+}
+.money .bank-track {
+  background: #eff6f3;
+  border-radius: 12px;
+  padding: 14px;
+  gap: 10px;
+}
+.bank-track progress {
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  accent-color: #127562;
+  display: block;
+  border-radius: 10px;
+  border: none;
+}
+.bank-track progress::-webkit-progress-bar {
+  background: #d5e5de;
+  border-radius: 10px;
+}
+.bank-track progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 10px;
+}
+.day-count {
+  display: flex;
+  gap: 22px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.day-count b {
+  font-weight: 600;
+  color: #fff1c8;
+  font-size: 23px;
+}
+.day-count button {
+  background: #ffffff17;
+  color: white;
+  border-color: #ffffff45;
+}
+.day-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.day-grid.focused {
+  grid-template-columns: minmax(0, 1fr);
+}
+.day-grid:not(.focused) .day-lane {
+  grid-template-rows: auto 1fr auto;
+}
+.day-grid .day-lane {
+  align-self: stretch;
+  background: linear-gradient(var(--ivory), #fff 90px);
+}
+.day-grid .day-lane h2 {
+  font-size: 16px;
+}
+.day-lane .due {
+  color: #a34a27;
+}
+.day-lane .ledger-row strong {
+  font-weight: 600;
+}
+.day-lane .ledger-row p {
+  font-size: 13px;
+}
+.day-lane .ledger-row button {
+  text-align: left;
+  font-size: 13px;
+}
+.day-filter button {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.scenario-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 9px;
+}
+.scenario-tabs button {
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  padding: 15px;
+  gap: 6px;
+}
+.scenario-tabs button[aria-pressed='true'] small {
+  color: #c5e8dc;
+}
+.evidence-trail {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0 6px;
+}
+.evidence-trail li {
+  position: relative;
+  border-left: 2px solid #c8ddd6;
+  padding: 0 0 19px 20px;
+}
+.evidence-trail li::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: -6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #24846c;
+  box-shadow: 0 0 0 3px #e9f6ef;
+}
+.evidence-trail p {
+  font-size: 13px;
+  margin-top: 5px;
+}
+@media (max-width: 1180px) {
+  .day-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .money-columns,
+  .money-columns.evidence {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 940px) {
+  .sidebar nav:has(button:nth-child(9)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .scenario-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .sidebar nav:has(button:nth-child(9)) button {
+    padding: 8px 1px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .sidebar nav:has(button:nth-child(9)) svg {
+    width: 14px;
+  }
+  .money .ledger-head {
+    padding: 16px;
+  }
+  .ledger-head strong {
+    font-size: 23px;
+  }
+  .ledger-layers,
+  .day-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+  }
+  .ledger-layers > div {
+    grid-template-columns: 1fr 1.5fr;
+    align-items: center;
+  }
+  .ledger-layers > div + div {
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid #ffffff3b;
+  }
+  .ledger-layers strong {
+    text-align: right;
+  }
+  .ledger-layers span,
+  .ledger-layers p {
+    grid-column: 1/-1;
+  }
+  .money .money-tabs {
+    width: 100%;
+  }
+  .money .money-tabs button {
+    flex: 1 1 auto;
+    font-size: 12px;
+    padding: 9px 3px;
+    line-height: 1.5;
+  }
+  .money-tabs svg {
+    display: none;
+  }
+  .ledger-fields {
+    gap: 11px;
+  }
+  .money .ledger-fields input,
+  .money .ledger-fields select {
+    padding: 9px 6px;
+  }
+  .scenario-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .scenario-tabs button {
+    padding: 10px;
+    font-size: 13px;
+  }
+  .scenario-tabs button:last-child {
+    grid-column: 1/-1;
+    display: flex;
+    justify-content: space-between;
+  }
+  .day-count {
+    gap: 6px 14px;
+    font-size: 12px;
+  }
+  .day-count b {
+    font-size: 17px;
+  }
+  .day-count button {
+    padding: 6px;
+  }
+  .day-filter {
+    gap: 6px;
+  }
+  .day-filter button {
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 390px) {
+  .money .ledger-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,5 +1,12 @@
 import { z } from 'zod'
-export const id = z.string().regex(/^[a-z0-9_-]{1,90}$/)
+import { id, page } from './common'
+import { inquiryResponses } from './inquiry'
+import { fulfillmentResponses } from './fulfillment'
+import { financeResponses } from './finance'
+export * from './finance'
+export * from './fulfillment'
+export { id, page }
+export * from './inquiry'
 const text = z.string().trim().min(1).max(240)
 export const Role = z.enum(['资料员', '运营', '负责人', '管理员', '财务'])
 export type Role = z.infer<typeof Role>
@@ -605,9 +612,10 @@ export const Audit = z.object({
   object_id: z.string().nullable(),
   occurred_at: z.string(),
 })
-export const page = <T extends z.ZodType>(item: T) =>
-  z.object({ items: z.array(item), next_cursor: z.string().nullable() })
 export const Responses = {
+  ...financeResponses,
+  ...fulfillmentResponses,
+  ...inquiryResponses,
   authStatus: z.object({ authenticated: z.boolean() }),
   ok: z.object({ ok: z.literal(true) }),
   me: Member.extend({ workspace_settings: Settings, auth_mode: z.enum(['session', 'demo']) }),

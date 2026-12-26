@@ -18,7 +18,9 @@ import { duration } from './use-elapsed'
 import { permissions, findingTips } from './labels'
 import { useAttempts } from './use-attempts'
 
-export type Page = 'studio' | 'products' | 'records' | 'audit' | 'settings'
+export type Page =
+  'studio' | 'products' | 'records' | 'quote' | 'truck' | 'audit' | 'settings' | 'grid' | 'wallet'
+export type Decision = Data<'today'>['groups'][number]['cards'][number]
 export type Step = 1 | 2 | 3
 type Lightbox = { item: Data<'asset'>; compare: boolean; auto?: boolean }
 export type Selection = {
@@ -75,6 +77,7 @@ export function usable(item: Data<'asset'>, channel?: string) {
 export function useWorkspace({ port, role, space, initial, start, me }: Input) {
   const api = useMemo(() => createApi(port, space), [port, space])
   const [page, setPage] = useState<Page>(start)
+  const [focus, setFocus] = useState<Decision>()
   const [ai, setAi] = useState<Data<'aiStatus'>>()
   const [connectors, setConnectors] = useState<Data<'connectorStatus'>>()
   const [drawingSince, setDrawingSince] = useState<number>()
@@ -200,13 +203,64 @@ export function useWorkspace({ port, role, space, initial, start, me }: Input) {
     }
   }, [api, productId, mediaState])
 
-  function navigate(next: Page) {
+  function navigate(next: Page, decision?: Decision) {
     if (busy || dirty) return
-    if (role === '财务' && next !== 'audit' && next !== 'settings') {
-      caution('财务岗位可查阅审计记录及修改个人密码。')
+    if (role === '财务' && !['grid', 'wallet', 'audit', 'settings'].includes(next)) {
+      caution('财务可处理资金、合规任务，并查阅审计记录。')
       return
     }
     if (loaded) dismiss()
+    if (next === 'studio' && decision?.section === 'content') {
+      void run(async () => {
+        const draft = await api('contents/' + decision.focus_id, 'content')
+        const target = products.find((p) => p.version_id === draft.product_version_id)
+        if (!target) return caution('关联商品已变更，请从商品中心核对版本。')
+        const images = await listMedia(api, target.product_id)
+        const image = images.find((a) => a.version_id === draft.payload.images[0] && !a.archived)
+        if (!image) return caution('原图已归档，请先核对素材。')
+        setAssets(images)
+        setMediaState('ready')
+        setContents([draft])
+        setSelection({
+          ...initialSelection,
+          productId: target.product_id,
+          assetId: image.version_id,
+          channels: [draft.channel],
+          versions: [draft.version_id],
+          step: 3,
+        })
+        setFocus(decision)
+        setPage(next)
+        window.scrollTo(0, 0)
+      })
+      return
+    }
+    if (next === 'studio' && decision?.section === 'rights') {
+      void run(async () => {
+        let mediaPage = await api('media', 'media')
+        let item = mediaPage.items.find((a) => a.version_id === decision.focus_id)
+        while (!item && mediaPage.next_cursor) {
+          mediaPage = await api('media?cursor=' + mediaPage.next_cursor, 'media')
+          item = mediaPage.items.find((a) => a.version_id === decision.focus_id)
+        }
+        const target = products.find((p) => item?.product_ids.includes(p.product_id))
+        if (!target || !item) return caution('素材已归档或未关联有效商品，请核对原件。')
+        const images = await listMedia(api, target.product_id)
+        setAssets(images)
+        setMediaState('ready')
+        setContents([])
+        setSelection({
+          ...initialSelection,
+          productId: target.product_id,
+          assetId: item.version_id,
+        })
+        setPage(next)
+        setFocus(decision)
+        window.scrollTo(0, 0)
+      })
+      return
+    }
+    setFocus(decision)
     setPage(next)
     window.scrollTo(0, 0)
   }
@@ -487,6 +541,7 @@ export function useWorkspace({ port, role, space, initial, start, me }: Input) {
     space,
     access,
     page,
+    focus,
     navigate,
     selection,
     stepBlock,

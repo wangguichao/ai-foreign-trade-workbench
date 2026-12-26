@@ -21,7 +21,7 @@ COPY packages/persistence/src packages/persistence/src
 COPY packages/ai/src packages/ai/src
 COPY packages/connectors/src packages/connectors/src
 COPY packages/persistence/migrations packages/persistence/migrations
-RUN pnpm --filter @ftw/api... run compile
+RUN pnpm --filter @ftw/calculation --filter @ftw/api... run compile
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /ftw
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1

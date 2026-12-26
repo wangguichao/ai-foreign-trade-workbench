@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { quote, difference, warehouse } from './index'
+import { quote, difference, warehouse, bankBalance, profitLayers, tariffEstimate } from './index'
 test('A • 人民币贡献与美元底价', () => {
   const calc = (box: string, freight: string | null, price = '10') =>
     quote('1000', price, '7.00', '56000', box, [
@@ -48,5 +48,40 @@ test('B • 首报、待检、申请、批复与到账分账', () => {
     approved: '600',
     received: '600',
     net: '200',
+  })
+})
+test('C • 拆配精确到分，实收缺依据时不推算利润', () => {
+  assert.deepEqual(bankBalance('1000.35', '0.05', ['1000.1', '0.2']), {
+    net_amount: '1000.30',
+    allocated_total: '1000.30',
+    unallocated: '0.00',
+  })
+  assert.throws(() => bankBalance('1', '0.01', ['1']), RangeError)
+  const result = profitLayers(
+    { income_cny: '70', cost_cny: '56', profit_cny: '14' },
+    null,
+    [],
+    [{ amount: '10', rate: null, refund: false }],
+    [],
+  )
+  assert.equal(result.actual_received.profit_cny, null)
+  assert.equal(result.actual_received.income_cny, null)
+  assert.equal(result.billed.cost_cny, null)
+})
+test('D • 低值包裹按有据单位试算，归类缺失暂停', () => {
+  const input = {
+    unit_tax_eur: '1.05',
+    rate_source: '模拟口径',
+    single: 3,
+    bundle: 2,
+    warehouse: 0,
+  }
+  assert.equal(tariffEstimate(input).tax_amount, null)
+  assert.deepEqual(tariffEstimate({ ...input, hs_code: '123456' }), {
+    classified: true,
+    tax_amount: '3.15',
+    single: '3.15',
+    bundle: '2.10',
+    warehouse: '0.00',
   })
 })
