@@ -12,6 +12,7 @@ import { Channel, type VisualRequest } from '@ftw/contracts'
 import {
   generateImage,
   type ImageInput,
+  type Meter,
   visualSources,
   reset,
   type Scope,
@@ -25,7 +26,7 @@ import {
 } from '@ftw/persistence'
 export type Upload = { buffer: Buffer; mimetype: string }
 export interface Storage {
-  save(key: string, bytes: Buffer, mime: string): Promise<void>
+  save(key: string, bytes: Buffer, mime: string, exclusive?: boolean): Promise<void>
   remove(key: string): Promise<void>
   read(key: string): Promise<Buffer>
   preview(key: string): Promise<string>
@@ -47,8 +48,16 @@ export async function storage(): Promise<Storage> {
     await client.send(new CreateBucketCommand({ Bucket }))
   }
   return {
-    async save(Key, Body, ContentType) {
-      await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentType }))
+    async save(Key, Body, ContentType, exclusive) {
+      await client.send(
+        new PutObjectCommand({
+          Bucket,
+          Key,
+          Body,
+          ContentType,
+          IfNoneMatch: exclusive ? '*' : undefined,
+        }),
+      )
     },
     async remove(Key) {
       await client.send(new DeleteObjectCommand({ Bucket, Key }))
@@ -68,10 +77,7 @@ async function discardObjects(store: Storage, key: string) {
   if (cleanup.some((r) => r.status === 'rejected'))
     console.error('临时素材清理未完成，请核查私有桶。')
 }
-async function storeImage(scope: Scope, store: Storage, file?: Upload) {
-  requireThat(file?.buffer.length, 415, 'invalid_file')
-  const { buffer, mimetype: mime } = file
-  requireThat(buffer.length <= 10485760, 413, 'size_limit')
+export async function imagePreview(buffer: Buffer, mime: string, size = 720) {
   const signature = buffer.subarray(0, 12).toString('hex')
   const allowed =
     (mime === 'image/png' && signature.startsWith('89504e470d0a1a0a')) ||
@@ -92,12 +98,19 @@ async function storeImage(scope: Scope, store: Storage, file?: Upload) {
     height_px = meta.height
     preview = await image
       .rotate()
-      .resize({ width: 720, height: 720, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
       .webp()
       .toBuffer()
   } catch {
     throw new Fault(415, 'invalid_image')
   }
+  return { preview, width_px, height_px }
+}
+async function storeImage(scope: Scope, store: Storage, file?: Upload) {
+  requireThat(file?.buffer.length, 415, 'invalid_file')
+  const { buffer, mimetype: mime } = file
+  requireThat(buffer.length <= 10485760, 413, 'size_limit')
+  const { preview, width_px, height_px } = await imagePreview(buffer, mime)
   const version_id = uid(),
     object_ref = [scope.tenant_id, scope.entity_id, version_id].join('/')
   try {
@@ -175,7 +188,9 @@ export async function upload(s: Session, store: Storage, file?: Upload, productI
   await s.insert('media_versions', { ...row, kind: 'original', source_ref: '商品图上传' }, 'entity')
   await approveNewMedia(s, row.version_id, '上传人自确 · 自有商品素材', Channel.options, ['us'])
   if (productId) await bindProductMedia(s, productId, [row.version_id])
-  await s.audit('media.upload', row.version_id, 'approved')
+  await s.audit('media.upload', row.version_id, 'approved', {
+    evidence_ref: productId ?? null,
+  })
   return asset(s, row.version_id)
 }
 
@@ -197,8 +212,8 @@ async function renderMock({ references, size }: ImageInput) {
 export async function prepareVisual(reader: Session, store: Storage, input: VisualRequest) {
   const { scope } = reader
   const source = await visualSources(reader, input)
-  return async () => {
-    const references = []
+  return async (meter: Meter) => {
+    const references: ImageInput['references'] = []
     let bytes = 0
     for (const ref of source.references) {
       const original = await store.read(ref.object_ref)
@@ -222,7 +237,12 @@ export async function prepareVisual(reader: Session, store: Storage, input: Visu
       requireThat(bytes <= 20 * 1024 * 1024, 413, 'ai_size')
       references.push({ buffer, mime: 'image/webp' })
     }
-    const result = await generateImage({ ...input, facts: source.facts, references }, renderMock)
+    const [result] = await meter('visual', [
+      {
+        object_id: input.product_version_id,
+        call: () => generateImage({ ...input, facts: source.facts, references }, renderMock),
+      },
+    ])
     let file = { buffer: result.buffer, mimetype: result.mime }
     if (file.buffer.length > 10485760) {
       try {

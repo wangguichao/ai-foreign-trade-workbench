@@ -15,7 +15,11 @@ export const errorText = (error: unknown) =>
     : '服务连接异常，请检查网络。提交后请先查看记录再重试。'
 export type Space = 'B2B' | 'B2C'
 const endpoint = (port: string, path: string) =>
-  location.protocol + '//' + location.hostname + ':' + port + '/v1/' + path
+  (port === 'same-origin'
+    ? location.origin
+    : location.protocol + '//' + location.hostname + ':' + port) +
+  '/v1/' +
+  path
 async function check(response: Response) {
   if (response.ok) return
   const failure = ErrorBody.parse(await response.json())
@@ -24,16 +28,30 @@ async function check(response: Response) {
   throw new RequestError(response.status, failure.request_id, failure.code)
 }
 export async function downloadImage(port: string, space: Space, id: string) {
-  const response = await fetch(endpoint(port, 'media/' + id + '/download'), {
+  return downloadFile(port, space, 'media/' + id + '/download', 'media-' + id.slice(0, 8) + '.png')
+}
+export async function downloadFile(
+  port: string,
+  space: Space,
+  path: string,
+  filename: string,
+  body?: object,
+) {
+  const response = await fetch(endpoint(port, path), {
+    method: body ? 'POST' : 'GET',
+    body: body ? JSON.stringify(body) : undefined,
     credentials: 'include',
     cache: 'no-store',
-    headers: { 'x-workspace': space },
+    headers: { 'x-workspace': space, ...(body ? { 'Content-Type': 'application/json' } : {}) },
   })
   await check(response)
-  const url = URL.createObjectURL(await response.blob())
+  saveFile(await response.blob(), filename)
+}
+export function saveFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = 'media-' + id.slice(0, 8) + '.png'
+  link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
 }

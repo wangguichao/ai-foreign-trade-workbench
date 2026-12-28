@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { packId, ProductInput, type Pack, type Product } from '@ftw/contracts'
+import { catalogFields, packId, ProductInput, type Pack, type Product } from '@ftw/contracts'
+import { ProductBatch } from './product-batch'
+import { matches } from './sheet-tools'
 import { fieldName, industries, stamp } from './labels'
 import { Icon } from './icons'
 import { collectFacts, FactEditor, hasModel, initialEntry } from './fact-editor'
@@ -33,74 +35,229 @@ function Progress({ product, pack }: { product: Product; pack?: Pack }) {
 }
 export function ProductCenter({ workspace }: { workspace: Workspace }) {
   const { products, product, packs, access, reset, busy } = workspace
+  const [catalogue, showCatalogue] = useState(false)
+  const [query, search] = useState(''),
+    [industry, filter] = useState(''),
+    [limit, setLimit] = useState(12)
+  const items = products.filter(
+    (p) =>
+      (!industry || p.pack_code === industry) &&
+      matches(query, p.sku, p.name_zh, p.name_en, String(p.facts.oe_no?.value ?? '')),
+  )
   return (
-    <div className="catalog">
-      <section className="panel stack">
-        <div className="bar">
-          <h2>商品库 · {products.length}</h2>
+    <div className="stack">
+      <ProductBatch
+        w={workspace}
+        catalogue={
           <button
-            className="link"
-            disabled={busy || !access.editor}
-            onClick={() => reset({ productId: '' })}
+            aria-expanded={catalogue}
+            disabled={busy || !products.length}
+            onClick={() => showCatalogue(!catalogue)}
           >
-            <Icon name="plus" />
-            新增商品
+            <Icon name="sheet" />
+            生成英文目录册 PDF
           </button>
-        </div>
-        {!access.editor && <small>当前岗位只读，负责人或资料员可建档和编辑。</small>}
-        {products.map((item) => (
-          <button
-            className="choice product"
-            key={item.product_id}
-            disabled={busy}
-            aria-pressed={item === product}
-            onClick={() => {
-              if (item !== product) reset({ productId: item.product_id })
+        }
+        industry={industry}
+        clear={() => {
+          filter('')
+          search('')
+          setLimit(12)
+        }}
+      />
+      {catalogue && <Catalogue w={workspace} />}
+      <div className="catalog">
+        <section className="panel stack">
+          <div className="bar">
+            <h2>商品库 · {items.length}</h2>
+            <button
+              className="link"
+              disabled={busy || !access.editor}
+              onClick={() => reset({ productId: '' })}
+            >
+              <Icon name="plus" />
+              新增商品
+            </button>
+          </div>
+          {!access.editor && <small>当前岗位只读，负责人或资料员可建档和编辑。</small>}
+          <input
+            type="search"
+            aria-label="搜索商品"
+            placeholder="SKU、中英文品名或 OE 号"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value)
+              setLimit(12)
+            }}
+          />
+          <select
+            aria-label="筛选商品行业"
+            value={industry}
+            onChange={(e) => {
+              filter(e.target.value)
+              setLimit(12)
             }}
           >
-            <span className="bar">
-              <b>{item.name_zh}</b>
-              <small>V{item.version_no}</small>
-            </span>
-            <span className="bar">
-              <small>{item.sku}</small>
-              <span className="badge">{industries[item.pack_code]}</span>
-            </span>
-            <Progress product={item} pack={packs.find((p) => packId(p) === item.pack_version_id)} />
-          </button>
-        ))}
-        {access.editor && product && (
-          <button disabled={busy} onClick={() => workspace.archiveProduct(product)}>
-            停用并归档商品
-          </button>
-        )}
-        {access.editor && (
-          <details>
-            <summary>查看已归档并恢复 · {workspace.hiddenProducts.length}</summary>
-            {workspace.hiddenProducts.map((item) => (
-              <div className="bar" key={item.product_id}>
-                <span>
-                  {item.name_zh} · {item.sku}
-                </span>
-                <button disabled={busy} onClick={() => workspace.archiveProduct(item)}>
-                  恢复商品
-                </button>
-              </div>
+            <option value="">全部行业</option>
+            {packs.map((p) => (
+              <option key={p.pack_code} value={p.pack_code}>
+                {p.label}
+              </option>
             ))}
-          </details>
+          </select>
+          {!items.length && <small>没有符合条件的商品</small>}
+          {items.slice(0, limit).map((item) => (
+            <button
+              className="choice product"
+              key={item.product_id}
+              disabled={busy}
+              aria-pressed={item === product}
+              onClick={() => {
+                if (item !== product) reset({ productId: item.product_id })
+              }}
+            >
+              <span className="bar">
+                <b>{item.name_zh}</b>
+                <small>V{item.version_no}</small>
+              </span>
+              <span className="bar">
+                <small>{item.sku}</small>
+                <span className="badge">{industries[item.pack_code]}</span>
+              </span>
+              {item.facts.oe_no && <small>OE · {String(item.facts.oe_no.value)}</small>}
+              <Progress
+                product={item}
+                pack={packs.find((p) => packId(p) === item.pack_version_id)}
+              />
+            </button>
+          ))}
+          {items.length > limit && (
+            <button onClick={() => setLimit(limit + 12)}>
+              加载更多 · 还有 {items.length - limit} 件
+            </button>
+          )}
+          {access.editor && product && (
+            <button disabled={busy} onClick={() => workspace.archiveProduct(product)}>
+              停用并归档商品
+            </button>
+          )}
+          {access.editor && (
+            <details>
+              <summary>查看已归档并恢复 · {workspace.hiddenProducts.length}</summary>
+              {workspace.hiddenProducts.map((item) => (
+                <div className="bar" key={item.product_id}>
+                  <span>
+                    {item.name_zh} · {item.sku}
+                  </span>
+                  <button disabled={busy} onClick={() => workspace.archiveProduct(item)}>
+                    恢复商品
+                  </button>
+                </div>
+              ))}
+            </details>
+          )}
+        </section>
+        {packs.length > 0 && (product || access.editor) ? (
+          <Editor
+            key={product?.version_id || 'new'}
+            product={product}
+            packs={packs}
+            workspace={workspace}
+          />
+        ) : (
+          <p>请负责人或资料员建立商品档案。</p>
         )}
-      </section>
-      {packs.length > 0 && (product || access.editor) ? (
-        <Editor
-          key={product?.version_id || 'new'}
-          product={product}
-          packs={packs}
-          workspace={workspace}
-        />
-      ) : (
-        <p>请负责人或资料员建立商品档案。</p>
-      )}
+      </div>
     </div>
+  )
+}
+
+function Catalogue({ w }: { w: Workspace }) {
+  const [ids, select] = useState<string[]>([]),
+    [title, setTitle] = useState('Product Catalogue')
+  const [query, search] = useState(''),
+    [market, setMarket] = useState('US')
+  const chosen = ids.filter((id) => w.products.some((p) => p.product_id === id))
+  const filtered = w.products.filter((p) => matches(query, p.sku, p.name_en, p.name_zh))
+  return (
+    <section className="panel stack catalogue-select">
+      <div className="bar">
+        <h2>英文产品目录册</h2>
+        <small>仅使用已核实、可引用的参数和目标市场已授权图片</small>
+      </div>
+      <div className="catalogue-fields">
+        <label>
+          目录标题
+          <input maxLength={100} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label>
+          市场代码
+          <input
+            maxLength={2}
+            placeholder="US"
+            value={market}
+            onChange={(e) => setMarket(e.target.value.toUpperCase())}
+          />
+        </label>
+        <label>
+          查找商品
+          <input
+            type="search"
+            value={query}
+            placeholder="SKU 或品名"
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="catalogue-grid">
+        {filtered.map((p) => (
+          <label className="choice" key={p.product_id}>
+            <input
+              type="checkbox"
+              disabled={w.busy || (!chosen.includes(p.product_id) && chosen.length >= 30)}
+              checked={chosen.includes(p.product_id)}
+              onChange={(e) =>
+                select(
+                  e.target.checked
+                    ? [...chosen, p.product_id]
+                    : chosen.filter((id) => id !== p.product_id),
+                )
+              }
+            />
+            <span>
+              <b>{p.sku}</b>
+              <small>
+                {p.name_en} · V{p.version_no}
+              </small>
+            </span>
+          </label>
+        ))}
+        {!filtered.length && <small>没有符合条件的商品</small>}
+      </div>
+      <div className="bar">
+        <div className="row">
+          <b>已选 {chosen.length} / 30 款</b>
+          <button className="link" disabled={!chosen.length || w.busy} onClick={() => select([])}>
+            清空选择
+          </button>
+        </div>
+        <button
+          className="primary"
+          disabled={w.busy || !chosen.length || !/^[A-Z]{2}$/.test(market)}
+          onClick={() =>
+            w.file('catalog/catalogue/pdf', 'Product-Catalogue.pdf', {
+              product_ids: chosen,
+              title: title.trim() || undefined,
+              market,
+              include_unverified: false,
+            })
+          }
+        >
+          <Icon name="sheet" />
+          生成并下载 PDF
+        </button>
+      </div>
+    </section>
   )
 }
 
@@ -137,7 +294,7 @@ function Editor({
         return [
           id,
           Object.fromEntries(
-            template.schema.map((field) => [
+            catalogFields(template).map((field) => [
               field.key,
               initialEntry(product?.partitions[id]?.[field.key], product?.pack_version_id === id),
             ]),
@@ -188,7 +345,7 @@ function Editor({
         ...draft.flags,
       })
       const next = Object.fromEntries(
-        pack.schema.map(({ key }) => {
+        catalogFields(pack).map(({ key }) => {
           const fact = draft.facts[key]
           return [
             key,
@@ -346,14 +503,14 @@ function Editor({
         </div>
         <h2 className="divider">业务参数</h2>
         <small>未知参数可留空，保存后会为缺失的必填项分配补证任务。仅保存当前模板的编辑。</small>
-        {pack.schema.map((field) => (
+        {catalogFields(pack).map((field) => (
           <FactEditor
             key={id + field.key}
             field={field}
             entry={entries[field.key]}
             required={
               field.required_if === 'always' ||
-              flags[field.required_if] ||
+              (field.required_if !== 'optional' && flags[field.required_if]) ||
               (field.required_if === 'fitment' && (flags.aftermarket || hasModel(entries.fitments)))
             }
             change={(value) =>

@@ -4,8 +4,10 @@ import { Icon } from './icons'
 import { stamp } from './labels'
 import { errorText } from './api'
 import { useList } from './inquiry-data'
+import { matches, SheetTools } from './sheet-tools'
 import { Field, Options, submit, digits } from './fulfillment-fields'
 import { ClaimDesk, History } from './claim-desk'
+import { EvidenceAttachments } from './evidence-attachments'
 import type { Workspace } from './use-workspace'
 
 type Batch = Data<'batch'>
@@ -37,7 +39,14 @@ export function WarehouseDesk({ w, orders }: Props) {
   const list = useList(w.api, 'batches', 'batches')
   const [selected, select] = useState(w.focus?.focus_id ?? '')
   const [creating, create] = useState(false)
-  const b = list.rows.find((row) => row.batch_id === selected) ?? list.rows[0]
+  const [query, search] = useState(''),
+    [mode, filter] = useState('')
+  const visible = list.rows.filter(
+    (item) =>
+      matches(query, item.batch_no, item.warehouse_name, item.sku, item.order_no) &&
+      (!mode || mode === item.channel_mode),
+  )
+  const b = visible.find((row) => row.batch_id === selected) ?? visible[0]
   if (list.error)
     return (
       <p role="alert">
@@ -45,13 +54,15 @@ export function WarehouseDesk({ w, orders }: Props) {
       </p>
     )
   if (list.loading) return <p>正在加载发运批次…</p>
-  if (!b || creating)
+  if (!list.rows.length || creating)
     return (
       <BatchForm
         w={w}
         orders={orders.filter((o) => o.shipment_released_at)}
         cancel={b ? () => create(false) : undefined}
         saved={(id) => {
+          search('')
+          filter('')
           select(id)
           create(false)
           list.refresh()
@@ -61,40 +72,67 @@ export function WarehouseDesk({ w, orders }: Props) {
   return (
     <>
       <div className="panel stack f-picker">
-        <div className="bar">
-          <label>
-            发运批次
-            <select disabled={w.busy} value={b.batch_id} onChange={(e) => select(e.target.value)}>
-              {list.rows.map((item) => (
-                <option key={item.batch_id} value={item.batch_id}>
-                  {item.batch_no} · {item.warehouse_name} · {modes[item.channel_mode]} ·{' '}
-                  {item.responsible_party} · {item.bill_availability}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button disabled={w.busy} onClick={() => create(true)}>
-            <Icon name="plus" />
-            新建批次
-          </button>
+        <div className="sheet-search">
+          <input
+            type="search"
+            aria-label="搜索发运批次"
+            placeholder="批次号、仓库、订单号或 SKU"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <select value={mode} aria-label="筛选仓配模式" onChange={(e) => filter(e.target.value)}>
+            <option value="">全部模式</option>
+            {Object.entries(modes).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="bar">
-          <div className="row">
-            <span className="badge ok">{modes[b.channel_mode]}</span>
-            <b>
-              {b.sku} · {digits(b.sent_qty)} 件 / {b.carton_count} 箱
-            </b>
-            <span>
-              {b.carrier_name} · {b.tracking_no}
-            </span>
-          </div>
-          <small>
-            {b.order_no ?? '独立零售批次'} · 责任方 {b.responsible_party} · 账单{' '}
-            {b.bill_availability}
-          </small>
-        </div>
+        {!b ? (
+          <small>暂无匹配批次</small>
+        ) : (
+          <>
+            <div className="bar">
+              <label>
+                发运批次
+                <select
+                  disabled={w.busy}
+                  value={b.batch_id}
+                  onChange={(e) => select(e.target.value)}
+                >
+                  {visible.map((item) => (
+                    <option key={item.batch_id} value={item.batch_id}>
+                      {item.batch_no} · {item.warehouse_name} · {modes[item.channel_mode]} ·{' '}
+                      {item.responsible_party} · {item.bill_availability}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button disabled={w.busy} onClick={() => create(true)}>
+                <Icon name="plus" />
+                新建批次
+              </button>
+            </div>
+            <div className="bar">
+              <div className="row">
+                <span className="badge ok">{modes[b.channel_mode]}</span>
+                <b>
+                  {b.sku} · {digits(b.sent_qty)} 件 / {b.carton_count} 箱
+                </b>
+                <span>
+                  {b.carrier_name} · {b.tracking_no}
+                </span>
+              </div>
+              <small>
+                {b.order_no ?? '独立零售批次'} · 责任方 {b.responsible_party} · 账单{' '}
+                {b.bill_availability}
+              </small>
+            </div>
+          </>
+        )}
       </div>
-      <BatchDetail key={b.batch_id} w={w} b={b} />
+      {b && <BatchDetail key={b.batch_id} w={w} b={b} />}
     </>
   )
 }
@@ -264,6 +302,12 @@ function Custody({
         </h2>
         <small>相同节点与回执号仅入账一次，内容冲突须核实</small>
       </div>
+      <SheetTools
+        w={w}
+        path={'batches/' + b.batch_id + '/custody'}
+        refresh={refresh}
+        editable={!locked}
+      />
       <ol className="f-route">
         {nodeKeys.map((key, i) => {
           const events = rows.filter((r) => r.node_type === key)
@@ -286,6 +330,7 @@ function Custody({
                     <br />
                     {r.evidence_ref} {r.note}
                   </small>
+                  <EvidenceAttachments w={w} type="custody_event" id={r.event_id} />
                 </details>
               ))}
             </li>

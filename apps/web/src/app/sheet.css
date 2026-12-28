@@ -1,0 +1,227 @@
+.sheet-format,
+.batch .row select,
+.batch .row input:not([type='checkbox']) {
+  width: auto;
+}
+.sheet-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+}
+.sheet-tools {
+  background: #f4f8f6;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.sheet-tools :is(button, select) {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.sheet-feedback {
+  font-size: 13px;
+  color: var(--teal);
+  margin-top: 8px;
+  max-height: 220px;
+  overflow: auto;
+}
+.batch {
+  background: #fffefa;
+}
+.batch-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  gap: 10px;
+}
+.batch-tabs button {
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  padding: 12px 16px;
+}
+.batch-tabs button[aria-pressed='true'] {
+  color: var(--teal);
+  background: #eaf5ef;
+  border-color: var(--teal);
+}
+.step-block {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 4px 0;
+}
+.step-block + .step-block {
+  border-top: 1px solid #e5e8df;
+  padding-top: 16px;
+}
+.step-block h3 > span {
+  display: grid;
+  place-items: center;
+  background: var(--teal);
+  color: white;
+  flex: none;
+  font-size: 13px;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+}
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(172px, 100%), 1fr));
+  gap: 2px 10px;
+  margin: 4px 0 12px;
+}
+.sheet-stats {
+  background: #eaf5ef;
+  color: var(--teal);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.sheet-stats span {
+  border-left: 1px solid #bdd5c9;
+  padding-left: 10px;
+}
+.sheet-rows {
+  max-height: 390px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+.sheet-rows .badge {
+  width: fit-content;
+  white-space: normal;
+}
+.preview-row,
+.photo-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.sheet-rows > div + div {
+  border-top: 1px solid var(--line);
+}
+.preview-row {
+  grid-template-columns: 142px 1fr 1.35fr 1.4fr;
+}
+.preview-row small,
+.photo-row small {
+  margin-top: 3px;
+}
+.preview-row details {
+  margin-top: 4px;
+}
+.picture-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 26px 14px;
+  border: 1.5px dashed #73a897;
+  background: #eff8f2;
+  border-radius: 12px;
+  color: var(--teal);
+}
+.picture-drop h3 {
+  margin-bottom: 6px;
+}
+.photo-row {
+  grid-template-columns:
+    68px 1fr minmax(90px, 0.7fr) 1.45fr minmax(62px, 0.45fr)
+    auto;
+}
+.photo-row img {
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--paper);
+}
+.queue-progress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.queue-progress progress {
+  flex: 1;
+  accent-color: var(--teal);
+}
+@media (max-width: 950px) {
+  .preview-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .photo-row {
+    grid-template-columns: 68px 1fr auto;
+  }
+  .photo-row select {
+    grid-column: 1/-1;
+  }
+  .photo-row button {
+    grid-column: 3;
+  }
+  .photo-row > span:nth-child(5) {
+    grid-column: 1/3;
+  }
+}
+@media (max-width: 560px) {
+  .sheet-search,
+  .preview-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .batch-tabs button {
+    font-size: 13px;
+    flex: 1;
+    gap: 4px;
+    padding: 10px 5px;
+  }
+  .batch-tabs svg {
+    display: none;
+  }
+  .batch .sheet-pick select:first-child {
+    flex: 1;
+  }
+  .batch .sheet-pick b {
+    width: 100%;
+  }
+  .batch .step-block label.row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: 100%;
+  }
+  .step-block .bar > button.primary {
+    width: 100%;
+  }
+  .sheet-tools .row {
+    gap: 5px;
+  }
+  .sheet-tools :is(button, select) {
+    padding: 7px;
+  }
+  .picture-drop {
+    gap: 12px;
+  }
+  .picture-drop h3 {
+    justify-content: center;
+  }
+  .photo-list {
+    max-height: 650px;
+  }
+  .photo-row {
+    grid-template-columns: 68px 1fr auto;
+    gap: 8px;
+  }
+  .photo-row img {
+    grid-row: 1/3;
+  }
+  .photo-row > div,
+  .photo-row .badge {
+    grid-column: 2/-1;
+  }
+  .preview-row {
+    gap: 6px;
+  }
+}

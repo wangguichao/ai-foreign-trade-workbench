@@ -5,6 +5,8 @@ import type { Workspace } from './use-workspace'
 import { ComplianceDesk, EvidenceDesk } from './compliance-desk'
 import { EntryForm, Field, Pick, day, money, refs, short, type Desk } from './finance-fields'
 import { Icon } from './icons'
+import { matches, SheetTools } from './sheet-tools'
+import { EvidenceAttachments } from './evidence-attachments'
 
 const tabs = ['资金核销与三层利润', '合规规则与任务', '脱敏证据包导出']
 const types = { customer_receipt: '客户回款', claim_payout: '赔付到账', refund: '退款' }
@@ -190,7 +192,17 @@ function BankDesk({ desk }: { desk: Desk }) {
   const { w, entries } = desk
   const { orders } = refs(desk)
   const [id, select] = useState(w.focus?.focus_id)
-  const e = entries.find((b) => b.entry_id === id) ?? entries[0]
+  const [query, search] = useState(''),
+    [state, filter] = useState('')
+  const visible = entries.filter(
+    (b) =>
+      matches(query, b.bank_ref, b.payer_name) &&
+      (!state ||
+        (state === 'rate'
+          ? b.fx_rate_to_cny === null
+          : (b.unallocated === '0.00') === (state === 'done'))),
+  )
+  const e = visible.find((b) => b.entry_id === id) ?? visible[0]
   return (
     <section className="panel stack">
       <div className="bar">
@@ -200,6 +212,23 @@ function BankDesk({ desk }: { desk: Desk }) {
         </h2>
         <small>{entries.filter((b) => b.unallocated !== '0.00').length} 笔未分配完</small>
       </div>
+      <SheetTools w={w} path={banks} refresh={desk.refresh} />
+      <div className="sheet-search">
+        <input
+          type="search"
+          placeholder="流水号或付款方"
+          aria-label="搜索银行流水"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select aria-label="筛选流水状态" value={state} onChange={(e) => filter(e.target.value)}>
+          <option value="">全部状态</option>
+          <option value="pending">未分配完</option>
+          <option value="done">已分配完</option>
+          <option value="rate">待补汇率</option>
+        </select>
+      </div>
+      {!visible.length && !!entries.length && <small>暂无匹配流水</small>}
       <details open={!entries.length}>
         <summary>＋ 录入脱敏流水</summary>
         <EntryForm
@@ -212,6 +241,8 @@ function BankDesk({ desk }: { desk: Desk }) {
               fx_date: v.fx_date || null,
               fx_source: v.fx_source || null,
             })
+            search('')
+            filter('')
             select(row.entry_id)
           }}
         >
@@ -240,7 +271,7 @@ function BankDesk({ desk }: { desk: Desk }) {
             value={e.entry_id}
             onChange={(ev) => select(ev.target.value)}
           >
-            {entries.map((b) => (
+            {visible.map((b) => (
               <option key={b.entry_id} value={b.entry_id}>
                 {b.bank_ref} · {b.currency} {money(b.net_amount)} · {b.payer_name}
               </option>
@@ -277,6 +308,7 @@ function BankDesk({ desk }: { desk: Desk }) {
               </div>
             ))}
           </div>
+          <EvidenceAttachments w={w} type="bank_entry" id={e.entry_id} expanded />
           {e.fx_rate_to_cny ? (
             <small>
               人民币汇率 {e.fx_rate_to_cny} · {e.fx_source} {e.fx_date}
@@ -460,6 +492,7 @@ function AccountSafety({ desk }: { desk: Desk }) {
             <small>
               {c.bank_name} {c.source_ref}
             </small>
+            <EvidenceAttachments w={w} type="account_change" id={c.change_id} />
             {c.status === 'pending_independent_verification' && (
               <EntryForm
                 desk={desk}

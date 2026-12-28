@@ -10,6 +10,7 @@ import { tariffEstimate } from '../../calculation'
 import { asset } from './catalog'
 import { hash, requireThat, Session, uid } from './db'
 import { linkOrder } from './finance'
+import { activeAttachment } from './attachments'
 
 type Rule = Data<'rule'>
 type Task = Data<'complianceTask'>
@@ -410,6 +411,43 @@ async function timeline(s: Session, t: Task) {
       )
     }
   }
+  // Match each type separately. Reusing an identifier in another table never grants a link.
+  const batchIds = batches.map((b) => b.batch_id)
+  const attachments = await s.rows<{
+    attachment_id: string
+    created_by: string
+    created_at: Date
+    sha256: string
+  }>(
+    `SELECT a.attachment_id,a.created_by,a.created_at,a.sha256 FROM evidence_attachments a
+    WHERE @s.a AND ${activeAttachment} AND (
+      (a.target_type='compliance_task' AND a.target_id=?) OR
+      (a.target_type='order_handover' AND a.target_id=?) OR
+      (a.target_type='quote_confirmation' AND a.target_id IN (SELECT quote_version_id FROM orders WHERE @s AND order_id=?)) OR
+      (a.target_type='order_milestone' AND a.target_id IN (SELECT milestone_id FROM order_milestones WHERE @s AND order_id=?)) OR
+      (a.target_type='bank_entry' AND a.target_id IN (SELECT entry_id FROM payment_allocations WHERE @s AND order_id=?)) OR
+      (a.target_type='account_change' AND a.target_id IN (SELECT c.change_id FROM bank_account_changes c
+        JOIN orders o ON @s.o AND o.lead_id=c.source_lead_id WHERE @s.c AND o.order_id=?)) OR
+      (a.target_type='custody_event' AND a.target_id IN (SELECT event_id FROM custody_events WHERE @s AND batch_id=ANY(?::text[]))) OR
+      (a.target_type='claim_evidence' AND a.target_id IN (SELECT claim_id FROM claims WHERE @s AND batch_id=ANY(?::text[])))
+    )`,
+    t.task_id,
+    t.order_id,
+    t.order_id,
+    t.order_id,
+    t.order_id,
+    t.order_id,
+    batchIds,
+    batchIds,
+  )
+  for (const a of attachments)
+    events.push({
+      kind: '私有附件',
+      at: new Date(a.created_at).toISOString(),
+      object_id: a.attachment_id,
+      actor_alias: hash([s.entity, a.created_by]).slice(0, 12),
+      digest: a.sha256,
+    })
   const order = Object.values(nodes)
   return events.sort(
     (a, b) =>

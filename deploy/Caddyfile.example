@@ -1,0 +1,26 @@
+{
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+}
+
+{$PUBLIC_DOMAIN:app.example.com} {
+	request_body {
+		max_size 20MB
+	}
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	handle /v1/* {
+		reverse_proxy {$API_UPSTREAM:localhost:18901} {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:localhost:18900} {
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

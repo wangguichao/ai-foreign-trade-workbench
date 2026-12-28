@@ -10,6 +10,9 @@ import { app } from './app'
 import { inquiryFlow } from './inquiry-flow'
 import { fulfillmentFlow } from './fulfillment-flow'
 import { financeFlow } from './finance-flow'
+import { importFlow } from './import-flow'
+import { documentsFlow } from './documents-flow'
+import { opsFlow } from './ops-flow'
 import {
   migrate,
   Session,
@@ -970,6 +973,10 @@ test('迁移、Nest /v1 与发布处理器 • 模拟对象存储和队列', asy
       /append-only history/,
     )
   })
+  await t.test('批量商品预检、版本权限、台账与回执重放', () => importFlow(http))
+  await t.test('009 · 私有附件、脱敏证据索引、正式单证与图文目录册', () =>
+    documentsFlow(http, db, objects),
+  )
 })
 
 function memoryDatabase() {
@@ -990,6 +997,12 @@ function memoryDatabase() {
   }
   return { db, pg }
 }
+
+test('010 · 重置与会话、代理限流、AI 用量及并发熔断', async (t) => {
+  const { db, pg } = memoryDatabase()
+  t.after(() => pg.close())
+  await opsFlow(db)
+})
 
 test('商用会话、店铺、归档与本地渠道', async (t) => {
   const before = process.env

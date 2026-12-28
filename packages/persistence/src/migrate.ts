@@ -12,6 +12,8 @@ export async function migrate(db: Database) {
       '006_phase2_inquiries_quotes.sql',
       '007_phase3_orders_fulfillment.sql',
       '008_phase4_finance_compliance.sql',
+      '009_evidence_attachments.sql',
+      '010_ops_quota_security.sql',
     ]) {
       await c.query(readFileSync(join(__dirname, '../migrations', file), 'utf8'))
     }

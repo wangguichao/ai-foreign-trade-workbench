@@ -1,6 +1,6 @@
 import { fieldTypes, ProductExtractResult, type Pack } from '@ftw/contracts'
 import { AiError, config } from './config'
-import { controlled, post } from './http'
+import { controlled, post, usage } from './http'
 import { sensitive } from './mock'
 
 const source_ref = 'AI 初步提取 · 请核对原始规格'
@@ -142,7 +142,12 @@ function candidates(pack: Pack, text: string, raw: unknown) {
   return ProductExtractResult.parse(draft)
 }
 
-export async function extractProduct(pack: Pack, raw: string, env = process.env) {
+export async function extractProduct(
+  pack: Pack,
+  raw: string,
+  env = process.env,
+  report?: (counts: Record<string, number>) => void,
+) {
   const text = raw.replace(/[\u200B-\u200F\uFEFF]/g, '')
   const normalized = text.normalize('NFKC')
   if (sensitive.test(normalized) || confidential.test(normalized) || text.includes('\0'))
@@ -171,6 +176,7 @@ export async function extractProduct(pack: Pack, raw: string, env = process.env)
       },
       signal,
     )
+    report?.(usage(reply))
     const content = reply.choices?.[0]?.message?.content
     if (typeof content !== 'string') throw new AiError('ai_invalid')
     let result: unknown

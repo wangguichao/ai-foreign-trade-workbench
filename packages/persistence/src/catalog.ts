@@ -1,10 +1,10 @@
 import {
   fieldTypes,
+  catalogFields,
   IndustryPack,
   type Product,
   type ProductInput,
   type Facts,
-  type Pack,
   type Media,
   type Review,
 } from '@ftw/contracts'
@@ -44,38 +44,47 @@ export async function archive(
   }
   return { archived: hidden }
 }
+export function catalogIndex(s: Session) {
+  return s.rows<
+    Pick<
+      Product,
+      'sku' | 'product_id' | 'version_id' | 'archived' | 'pack_code' | 'shared_banned_terms'
+    >
+  >(
+    `SELECT p.product_id,p.sku,v.version_id,v.shared_banned_terms,k.pack_code,${archived('product', 'p.product_id')} AS archived
+     FROM products p JOIN product_versions v ON @e.v AND v.version_id=p.current_version_id
+     JOIN industry_pack_versions k ON @e.k AND k.pack_version_id=v.pack_version_id WHERE @e.p ORDER BY p.sku`,
+  )
+}
+export async function currentProducts(s: Session, ids: string[]) {
+  if (!ids.length) return []
+  const products = await s.rows<Product>(
+    `SELECT p.sku,v.*,k.pack_code,${archived('product', 'p.product_id')} AS archived,
+      (SELECT jsonb_object_agg(pack_version_id,extension_values) FROM product_extensions WHERE @e AND product_version_id=v.version_id) AS partitions,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('field_key',field_key,'owner_id',owner_id,'due_at',due_at) ORDER BY field_key)
+      FROM missing_evidence_tasks WHERE @e AND product_version_id=v.version_id),'[]'::jsonb) AS tasks
+      FROM products p JOIN product_versions v ON @e.v AND v.version_id=p.current_version_id
+      JOIN industry_pack_versions k ON @e.k AND k.pack_version_id=v.pack_version_id
+      WHERE @e.p AND p.product_id=ANY(?::text[]) ORDER BY array_position(?::text[],p.product_id)`,
+    ids,
+    ids,
+  )
+  return products.map((p) => ({
+    ...p,
+    facts: p.partitions[p.pack_version_id],
+  }))
+}
 export async function current(s: Session, product: string) {
-  const head = await s.one<Product>(
-    `SELECT p.sku,v.*,${archived('product', 'p.product_id')} AS archived FROM products p JOIN product_versions v ON v.version_id=p.current_version_id AND @e.v WHERE @e.p AND p.product_id=?`,
-    product,
-  )
-  const partitions: Product['partitions'] = {}
-  for (const row of await s.rows<{ pack_version_id: string; extension_values: Facts }>(
-    'SELECT * FROM product_extensions WHERE @e AND product_version_id=?',
-    head.version_id,
-  ))
-    partitions[row.pack_version_id] = row.extension_values
-  const tasks = await s.rows<Product['tasks'][number]>(
-    'SELECT field_key,owner_id,due_at FROM missing_evidence_tasks WHERE @e AND product_version_id=? ORDER BY field_key',
-    head.version_id,
-  )
-  const pack = await s.one<Pack>(
-    'SELECT pack_code FROM industry_pack_versions WHERE @e AND pack_version_id=?',
-    head.pack_version_id,
-  )
-  return {
-    ...head,
-    pack_code: pack.pack_code,
-    partitions,
-    facts: partitions[head.pack_version_id],
-    tasks,
-  }
+  const [item] = await currentProducts(s, [product])
+  requireThat(item, 403, 'scope_denied')
+  return item
 }
 export async function saveProduct(
   s: Session,
   input: ProductInput,
   product_id: string = uid(),
   expected?: string,
+  snapshot = false,
 ) {
   const old = expected ? await current(s, product_id) : null
   if (old) {
@@ -96,12 +105,15 @@ export async function saveProduct(
   const partitions = { ...old?.partitions }
   const restored = Object.fromEntries(
     Object.entries(
-      old?.pack_version_id === pack_version_id ? {} : (partitions[pack_version_id] ?? {}),
+      snapshot || old?.pack_version_id === pack_version_id
+        ? {}
+        : (partitions[pack_version_id] ?? {}),
     ).map(([k, v]) => [k, { ...v, verification: 'unverified' as const }]),
   )
   const facts: Facts = { ...restored, ...input.facts }
+  const fields = catalogFields(pack)
   for (const [key, f] of Object.entries(facts)) {
-    const def = pack.schema.find((d) => d.key === key)
+    const def = fields.find((d) => d.key === key)
     requireThat(def && fieldTypes[def.type].safeParse(f.value).success, 422, 'field_type', key)
   }
   partitions[pack_version_id] = facts
@@ -125,6 +137,10 @@ export async function saveProduct(
       shared_banned_terms: input.shared_banned_terms,
       material: facts.material?.value ?? null,
       units_per_pack: facts.units_per_pack?.value ?? null,
+      moq: facts.moq?.value ?? null,
+      moq_unit: facts.moq ? '件' : null,
+      lead_days: facts.lead_days?.value ?? null,
+      specs: facts.specs ? JSON.stringify(facts.specs.value) : null,
       change_reason: input.change_reason,
     },
     'entity',
@@ -135,12 +151,13 @@ export async function saveProduct(
       { product_version_id: version_id, pack_version_id: pid, extension_values: values },
       'entity',
     )
-  for (const def of pack.schema) {
+  for (const def of fields) {
     const f = facts[def.key],
       verified = f?.verification === 'verified'
+    if (!f && def.required_if === 'optional') continue
     const required =
       def.required_if === 'always' ||
-      input.flags[def.required_if] ||
+      (def.required_if !== 'optional' && input.flags[def.required_if]) ||
       (def.required_if === 'fitment' && (input.flags.aftermarket || !!facts.fitments))
     const base = { product_version_id: version_id, pack_version_id, field_key: def.key }
     await s.insert(

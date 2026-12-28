@@ -13,6 +13,7 @@ import {
 } from '@ftw/contracts'
 export { aiStatus, AiError, generateImage, type ImageInput } from '@ftw/ai'
 import { sanitize, generateText, checkCopy, aiStatus } from '@ftw/ai'
+import type { Meter } from './quota'
 import { hash, requireThat, Session, uid } from './db'
 import { settings } from './settings'
 import { current, asset, assets, bindProductMedia, packs, reset } from './catalog'
@@ -155,20 +156,26 @@ export async function prepareDrafts(s: Session, input: DraftBody) {
   const { product, pack } = await draftSources(s, input)
   const { landing_url, cta_text } = await settings(s)
   const context = sanitize(product.facts, pack)
-  return async () => {
-    const generated = await Promise.all(
-      input.channels.map(async (channel) => {
+  return async (meter: Meter) => {
+    const generated = await meter(
+      'draft',
+      input.channels.map((channel) => {
         const version_id = uid()
-        const result = await generateText(pack, [
-          context,
-          channel,
-          product.product_id,
-          version_id,
-          input.asset_version_ids,
-          input.campaign_id,
-          { landing_url, cta_text, brief: input.brief },
-        ])
-        return { channel, version_id, ...result }
+        return {
+          object_id: version_id,
+          call: async () => {
+            const result = await generateText(pack, [
+              context,
+              channel,
+              product.product_id,
+              version_id,
+              input.asset_version_ids,
+              input.campaign_id,
+              { landing_url, cta_text, brief: input.brief },
+            ])
+            return { channel, version_id, ...result }
+          },
+        }
       }),
     )
     return {

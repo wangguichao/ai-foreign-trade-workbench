@@ -3,6 +3,7 @@ import type { ApproveReply, LeadMessage, MessageInput } from '@ftw/contracts'
 import { requireThat, Session, uid } from './db'
 import { activeLead, findLead } from './inquiries'
 import { quarantine } from './finance'
+import type { Meter } from './quota'
 
 const snapshot = `SELECT * FROM lead_messages WHERE @s AND lead_id=? AND message_id=?
   ORDER BY version_no DESC LIMIT 1`
@@ -86,8 +87,10 @@ export async function prepareAnalysis(
   const initial = await latest(reader, lead, id)
   requireThat(initial.status === 'received', 409, 'message_state')
   requireThat(!aiStatus().text.ready || authorized, 422, 'ai_permission')
-  return async () => {
-    const { usage, ...result } = await analyzeMessage(initial.original_text)
+  return async (meter: Meter) => {
+    const [{ usage, ...result }] = await meter('inquiry', [
+      { object_id: id, call: () => analyzeMessage(initial.original_text) },
+    ])
     return {
       write: async (s: Session) => {
         await activeLead(s, lead)

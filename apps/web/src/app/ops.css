@@ -1,0 +1,185 @@
+.usage-grid,
+.quota-fields {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.usage-card {
+  display: grid;
+  align-content: space-between;
+  gap: 10px;
+  border-radius: 14px;
+  background: #13544b;
+  color: #fffef6;
+  padding: 18px 20px;
+  font-size: 13px;
+}
+.usage-card span {
+  color: #daf3e9;
+}
+.usage-card b,
+.usage-card strong {
+  display: inline-block;
+  margin-inline: 5px 2px;
+  font-size: 22px;
+  font-weight: 600;
+  color: #fffef6;
+}
+.usage-card progress {
+  appearance: none;
+  max-width: none;
+  display: block;
+  border: 0;
+  width: 100%;
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 5px;
+  background: #427469;
+  overflow: hidden;
+}
+.usage-card progress::-webkit-progress-bar {
+  background: #427469;
+}
+.usage-card progress::-webkit-progress-value {
+  background: #a7e9cc;
+}
+.usage-card progress::-moz-progress-bar {
+  background: #a7e9cc;
+}
+.cost-card {
+  background: #163f40;
+}
+.cost-card p {
+  color: #ffedbf;
+  font-size: 14px;
+  margin-top: 5px;
+}
+.cost-card strong {
+  display: block;
+  margin: 0;
+}
+.usage-table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+  text-align: right;
+  font-size: 14px;
+}
+.usage-table :is(th, td) {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: inherit;
+}
+.usage-table :is(th, td):nth-child(-n + 2) {
+  text-align: left;
+}
+.usage-table thead {
+  background: #f3f6ef;
+  color: #385852;
+  font-size: 13px;
+}
+.usage-table td span {
+  display: none;
+}
+.ai-quota .quota-fields label {
+  gap: 0;
+}
+.shop .ai-quota input[type='checkbox'] {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+}
+.team-entry {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.team-entry small {
+  display: block;
+}
+.team-entry .change-badge {
+  background: #fff4d8;
+  color: #774710;
+}
+.temp-password {
+  background: #f6f8ed;
+  border-left: 3px solid var(--teal);
+  border-radius: 6px;
+  padding: 14px;
+}
+.temp-password code {
+  font-size: 18px;
+  user-select: all;
+  letter-spacing: 1px;
+}
+@media (max-width: 1060px) {
+  .quota-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .usage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cost-card {
+    grid-column: 1/-1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cost-card h3 {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 680px) {
+  .usage-grid,
+  .cost-card {
+    grid-template-columns: 1fr;
+  }
+  .usage-card {
+    padding: 14px 16px;
+    gap: 6px;
+  }
+  .quota-fields {
+    gap: 12px 10px;
+  }
+  .quota-fields label {
+    font-size: 12px;
+    align-content: space-between;
+  }
+  .usage-table,
+  .usage-table tbody {
+    display: block;
+  }
+  .usage-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .usage-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    row-gap: 9px;
+    border-top: 1px solid var(--line);
+    padding: 10px 0;
+  }
+  .usage-table :is(th, td) {
+    display: block;
+    text-align: left;
+    padding: 0;
+    border: 0;
+  }
+  .usage-table th {
+    grid-column: span 2;
+  }
+  .usage-table tr td:nth-child(2) {
+    text-align: right;
+    color: var(--muted);
+  }
+  .usage-table td span {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .team-entry .row {
+    gap: 8px;
+  }
+}

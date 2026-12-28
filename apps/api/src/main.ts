@@ -12,6 +12,7 @@ async function main() {
   cache.on('error', () => console.error('Redis 暂不可用'))
   const server = await app({
     db: database(),
+    loginCache: cache,
     storage: await storage(),
     redis: async () => (await cache.ping()) === 'PONG',
   })

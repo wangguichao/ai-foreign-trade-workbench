@@ -2,6 +2,8 @@ import 'reflect-metadata'
 import { InquiryApi } from './inquiry-api'
 import { FulfillmentApi } from './fulfillment-api'
 import { FinanceApi } from './finance-api'
+import { SheetApi } from './sheet-api'
+import { DocumentsApi } from './documents-api'
 import {
   Controller,
   Module,
@@ -22,8 +24,11 @@ import type { Request, Response } from 'express'
 import { z } from 'zod'
 import sharp from 'sharp'
 import { createHash } from 'node:crypto'
+import type Redis from 'ioredis'
+import { LoginLimit } from './login-limit'
 import {
   Responses,
+  QuotaPolicy,
   Settings,
   ManagedChannel,
   id,
@@ -50,6 +55,12 @@ import {
   logout,
   sessionLifetime,
   changePassword,
+  resetPassword,
+  usageDashboard,
+  saveQuota,
+  usageMeter,
+  QuotaExceeded,
+  type Meter,
   members,
   addMember,
   setMemberStatus,
@@ -60,6 +71,7 @@ import {
   prepareConnectionTest,
   channelStatus,
   productIds,
+  currentProducts,
   archive,
   Fault,
   requireThat,
@@ -89,13 +101,18 @@ import {
   reconcile,
 } from '@ftw/persistence'
 import { prepareVisual, upload, type Upload, type Storage } from './storage'
-export type Dependencies = { db: Database; redis: () => Promise<boolean>; storage: Storage }
+export type Dependencies = {
+  db: Database
+  redis: () => Promise<boolean>
+  loginCache?: Redis
+  storage: Storage
+}
 const cookieName = 'ftw_session'
 const cookieOptions = (r: Request) => ({
   httpOnly: true,
   sameSite: 'lax' as const,
   path: '/',
-  secure: r.secure || r.get('origin')?.startsWith('https://') === true,
+  secure: r.secure,
 })
 const tokenOf = (r: Request) =>
   r.headers.cookie?.match(/(?:^|;\s*)ftw_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? ''
@@ -157,7 +174,7 @@ class Rejected extends Error {
 }
 type Work = (s: Session) => Promise<unknown>
 type Prepared = { write: Work; discard?: () => Promise<void> }
-type Staged = { prepare: (reader: Session) => Promise<() => Promise<Prepared>> }
+type Staged = { prepare: (reader: Session) => Promise<(meter: Meter) => Promise<Prepared>> }
 async function mediaProduct(s: Session, r: Request) {
   const productId = id.optional().parse(r.query.product_id)
   if (productId) {
@@ -172,6 +189,7 @@ export type RequestRunner = (
   action: string,
   schema: z.ZodType,
   work: Work | Staged,
+  deniedAction?: string,
 ) => ReturnType<typeof run>
 async function run(
   db: Database,
@@ -179,9 +197,23 @@ async function run(
   action: string,
   schema: z.ZodType,
   work: Work | Staged,
+  deniedAction = action,
 ) {
   const { actor, allowed } = identity(r)
   let discard: Prepared['discard']
+  async function authorize(s: Session) {
+    if (actor.sessionId && r.method === 'POST')
+      requireThat(
+        (await authenticate(s, tokenOf(r)))?.session_id === actor.sessionId,
+        401,
+        'auth_required',
+      )
+    requireThat(
+      allowed && (action === 'account' || (await s.permitted(action))),
+      403,
+      'scope_denied',
+    )
+  }
   try {
     if (action === 'connections')
       requireThat(actor.role === '负责人' || actor.role === '管理员', 403, 'scope_denied')
@@ -202,26 +234,14 @@ async function run(
         )
         return work.prepare(reader)
       })
-      const prepared = await generate()
+      const prepared = await generate(usageMeter(db, actor, authorize))
       write = prepared.write
       discard = prepared.discard
     }
     return await db.transaction(async (sql) => {
       const s = new Session(sql, actor)
-      if (r.method === 'POST') {
-        await s.lock()
-        if (actor.sessionId)
-          requireThat(
-            (await authenticate(s, tokenOf(r)))?.session_id === actor.sessionId,
-            401,
-            'auth_required',
-          )
-      }
-      requireThat(
-        allowed && (action === 'account' || (await s.permitted(action))),
-        403,
-        'scope_denied',
-      )
+      if (r.method === 'POST') await s.lock()
+      await authorize(s)
       const data = await write(s)
       const parsed = schema.safeParse(JSON.parse(JSON.stringify(data)))
       if (!parsed.success) throw new Fault(500, 'response_contract')
@@ -233,7 +253,10 @@ async function run(
     await discard?.()
     const f = failure(e)
     await db.transaction((sql) =>
-      new Session(sql, actor).audit(action, null, 'denied', { reason_code: f.code }),
+      new Session(sql, actor).audit(deniedAction, null, 'denied', {
+        reason_code: f.code,
+        ...(f instanceof QuotaExceeded ? { evidence_ref: f.summary } : {}),
+      }),
     )
     throw new Rejected(f, actor.request)
   }
@@ -242,23 +265,7 @@ async function run(
 @Controller('v1')
 class Api {
   constructor(@Inject('deps') private deps: Dependencies) {}
-  // Bound synchronous password checks per source and cap memory on a single API process.
-  private readonly loginWindows = new Map<string, { until: number; count: number }>()
-  private allowLogin(r: Request) {
-    const source = r.socket.remoteAddress ?? ''
-    const now = Date.now()
-    let window = this.loginWindows.get(source)
-    if (!window || window.until <= now) {
-      if (this.loginWindows.size >= 4096) {
-        for (const [key, entry] of this.loginWindows)
-          if (entry.until <= now) this.loginWindows.delete(key)
-        requireThat(this.loginWindows.size < 4096, 429, 'login_rate')
-      }
-      window = { count: 0, until: now + 60000 }
-      this.loginWindows.set(source, window)
-    }
-    requireThat(++window.count <= 30, 429, 'login_rate')
-  }
+  private readonly loginLimit = new LoginLimit()
   private readonly run: RequestRunner = (...args) => run(this.deps.db, ...args)
   @Get('auth/status') statusAuth(@Req() r: Request) {
     return { request_id: uid(), data: { authenticated: !!principal.get(r) } }
@@ -269,10 +276,14 @@ class Api {
   ) {
     const actor = { ...identity(r).actor, userId: 'anonymous' }
     try {
-      this.allowLogin(r)
       const input = z
         .strictObject({ email: z.string().trim().max(254), password: z.string().max(256) })
         .safeParse(r.body)
+      await this.loginLimit.check(
+        this.deps.loginCache,
+        r.ip ?? r.socket.remoteAddress ?? '',
+        input.data?.email ?? '',
+      )
       requireThat(input.success && authMode() === 'session', 401, 'invalid_login')
       const token = await this.deps.db.transaction((sql) =>
         login(new Session(sql, actor), input.data.email, input.data.password),
@@ -324,6 +335,20 @@ class Api {
   }
   @Get('users') team(@Req() r: Request) {
     return this.run(r, 'connections', Responses.users, members)
+  }
+  @Post('users/:id/reset-password') @HttpCode(200) reset(@Req() r: Request) {
+    return this.run(
+      r,
+      'connections',
+      Responses.resetPassword,
+      async (s) => {
+        const { temporary_password } = z
+          .strictObject({ temporary_password: z.string().max(256).optional() })
+          .parse(r.body ?? {})
+        return resetPassword(s, id.parse(r.params.id), temporary_password)
+      },
+      'user.reset_password',
+    )
   }
   @Post('users') manage(@Req() r: Request) {
     return this.run(r, 'connections', Responses.users, async (s) => {
@@ -442,7 +467,10 @@ class Api {
       )
       return {
         ...list,
-        items: await Promise.all(list.items.map((row) => current(s, row.product_id))),
+        items: await currentProducts(
+          s,
+          list.items.map((row) => row.product_id),
+        ),
       }
     })
   }
@@ -452,8 +480,19 @@ class Api {
         const { pack_code, raw_text } = ProductExtractRequest.parse(r.body)
         const pack = (await packs(reader)).find((p) => p.pack_code === pack_code)
         requireThat(pack, 404, 'pack_not_found')
-        return async () => {
-          const draft = await extractProduct(pack, raw_text)
+        return async (meter) => {
+          const [{ draft }] = await meter('extract', [
+            {
+              object_id: packId(pack),
+              call: async () => {
+                let usage: Record<string, number> = {}
+                const draft = await extractProduct(pack, raw_text, process.env, (counts) => {
+                  usage = counts
+                })
+                return { draft, usage }
+              },
+            },
+          ])
           return {
             write: async (s) => {
               await s.audit('product.extract', packId(pack))
@@ -521,6 +560,18 @@ class Api {
   }
   @Get('ai/status') status(@Req() r: Request) {
     return this.run(r, 'read', Responses.aiStatus, async () => aiStatus())
+  }
+  @Get('ai/usage') usage(@Req() r: Request) {
+    return this.run(r, 'dashboard.read', Responses.aiUsage, usageDashboard)
+  }
+  @Post('ai/quota') @HttpCode(200) quota(@Req() r: Request) {
+    return this.run(
+      r,
+      'connections',
+      Responses.aiUsage,
+      (s) => saveQuota(s, QuotaPolicy.parse(r.body)),
+      'ai.quota.update',
+    )
   }
   @Get('connectors/status') channels(@Req() r: Request) {
     return this.run(r, 'read', Responses.connectorStatus, channelStatus)
@@ -593,7 +644,7 @@ class Api {
 }
 export async function app(deps: Dependencies) {
   @Module({
-    controllers: [Api, InquiryApi, FulfillmentApi, FinanceApi],
+    controllers: [SheetApi, DocumentsApi, Api, InquiryApi, FulfillmentApi, FinanceApi],
     providers: [
       { provide: 'deps', useValue: deps },
       { provide: 'run', useValue: run.bind(null, deps.db) },
@@ -601,6 +652,17 @@ export async function app(deps: Dependencies) {
   })
   class Root {}
   const server = await NestFactory.create(Root, { logger: false, abortOnError: false })
+  const express = server.getHttpAdapter().getInstance()
+  express.disable('x-powered-by')
+  if (process.env.TRUST_PROXY === '1') express.set('trust proxy', 1)
+  server.use((_req: Request, res: Response, next: () => void) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    })
+    next()
+  })
   server.useGlobalFilters({
     async catch(error: unknown, host: ArgumentsHost) {
       const http = host.switchToHttp()
@@ -630,7 +692,7 @@ export async function app(deps: Dependencies) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  server.enableCors({ origin: origins, credentials: true })
+  server.enableCors({ origin: origins, credentials: true, exposedHeaders: ['X-Document-SHA256'] })
   server.useGlobalGuards({
     async canActivate(context) {
       const http = context.switchToHttp()
@@ -650,8 +712,20 @@ export async function app(deps: Dependencies) {
         (await deps.db.transaction((sql) =>
           authenticate(new Session(sql, identity(r).actor), token),
         ))
-      if (account) principal.set(r, account)
-      else requireThat(context.getHandler() === Api.prototype.statusAuth, 401, 'auth_required')
+      if (account) {
+        principal.set(r, account)
+        if (account.must_change_password)
+          requireThat(
+            [
+              Api.prototype.statusAuth,
+              Api.prototype.me,
+              Api.prototype.password,
+              Api.prototype.signOut,
+            ].some((fn) => fn === context.getHandler()),
+            403,
+            'password_change_required',
+          )
+      } else requireThat(context.getHandler() === Api.prototype.statusAuth, 401, 'auth_required')
       return true
     },
   })

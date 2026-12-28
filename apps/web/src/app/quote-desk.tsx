@@ -6,6 +6,7 @@ import { useList, type Desk, field } from './inquiry-data'
 import { QuoteEditor } from './quote-editor'
 import { SupplierPanel } from './supplier-panel'
 import { ImpactPanel } from './quote-impact'
+import { EvidenceAttachments } from './evidence-attachments'
 
 export function QuoteDesk(desk: Desk) {
   const { workspace: w, lead } = desk
@@ -177,6 +178,7 @@ export function QuoteDesk(desk: Desk) {
             <Evidence v={v} suppliers={suppliers.rows} zone={w.settings.default_timezone} />
             <Decision key={v.version_id} {...desk} v={v} saved={saved} />
           </div>
+          <EvidenceAttachments w={w} type="quote_confirmation" id={v.version_id} />
           {v.bilingual_quote_en && (
             <div className="stack divider">
               <h3>
@@ -222,6 +224,19 @@ function Decision({
           生产交接单 · {status}
         </span>
       </h3>
+      <button
+        className="primary"
+        disabled={w.busy || locked || v.cost_cny === null || !!v.missing_fees.length}
+        onClick={() =>
+          w.file(
+            'quotes/' + v.quote_id + '/versions/' + v.version_id + '/pdf',
+            'Quotation-' + v.quote_id.slice(0, 8) + '-V' + v.version_no + '.pdf',
+          )
+        }
+      >
+        <Icon name="sheet" />
+        导出正式报价单 PDF
+      </button>
       {v.cost_cny === null ? (
         <p>卖方费用未齐，补证后请保存为新版本。</p>
       ) : locked ? (

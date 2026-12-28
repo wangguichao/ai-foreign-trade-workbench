@@ -17,7 +17,7 @@ import { PublishRecords } from './publish-records'
 import { InquiryCenter } from './inquiry-center'
 import { FulfillmentCenter } from './fulfillment-center'
 import { AuditCenter } from './audit-center'
-import { SettingsPanel } from './settings-panel'
+import { PasswordForm, SettingsPanel } from './settings-panel'
 import { TodayDesk } from './today-desk'
 import { FinanceCenter } from './finance-center'
 import './finance.css'
@@ -125,6 +125,41 @@ export default function Workbench({ port }: { port: string }) {
         </form>
       </main>
     )
+  if (session.me.must_change_password) {
+    const api = createApi(port, session.space)
+    const submit = async (input?: object) => {
+      pending(true)
+      warn('')
+      try {
+        if (input) {
+          await api('auth/password', 'ok', input)
+          change({ ...session, me: { ...session.me, must_change_password: false } })
+        } else {
+          await api('auth/logout', 'ok', {})
+          change(undefined)
+        }
+      } catch (err) {
+        warn(errorText(err))
+      } finally {
+        pending(false)
+      }
+    }
+    return (
+      <main className="login">
+        <div className="stack">
+          <PasswordForm busy={busy} requiredChange onSave={submit} />
+          {error && (
+            <p role="alert" className="note bad">
+              {error}
+            </p>
+          )}
+          <button disabled={busy} onClick={() => submit()}>
+            退出登录
+          </button>
+        </div>
+      </main>
+    )
+  }
   return (
     <Shell key={session.me.user_id + session.space} port={port} session={session} change={change} />
   )
@@ -234,15 +269,6 @@ function Shell({
               <Icon name="user" size={16} />
               {me.workspace_settings.store_name} · {me.display_name}（{role}）
             </span>
-            {me.must_change_password && (
-              <button
-                className="link"
-                disabled={switchingDisabled}
-                onClick={() => navigate('settings')}
-              >
-                请修改初始密码
-              </button>
-            )}
             <button
               className="quiet"
               disabled={busy}

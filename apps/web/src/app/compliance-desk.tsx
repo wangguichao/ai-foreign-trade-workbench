@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ComplianceScenario, type Data, type ReviewFacts } from '@ftw/contracts'
+import { EvidenceAttachments } from './evidence-attachments'
 import { Icon } from './icons'
 import { EntryForm, Field, Pick, refs, short, day, type Fields, type Desk } from './finance-fields'
 
@@ -257,6 +258,7 @@ function TaskRow({ desk, task }: { desk: Desk; task: Task }) {
           · {task.review_ref}
         </small>
       )}
+      <EvidenceAttachments w={desk.w} type="compliance_task" id={task.task_id} />
       <details open={desk.w.focus?.source_id === task.task_id}>
         <summary>
           {canWork && task.status !== 'resolved' ? '核对与补证' : '查看归档依据'} ·{' '}

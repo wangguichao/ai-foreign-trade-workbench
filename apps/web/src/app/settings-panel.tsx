@@ -3,6 +3,8 @@ import { Role, Settings, credentialKeys, type Data } from '@ftw/contracts'
 import { channels, stamp } from './labels'
 import { errorText } from './api'
 import type { Workspace } from './use-workspace'
+import { AiQuotaPanel } from './ai-quota-panel'
+import './ops.css'
 
 type Props = { workspace: Workspace; update: (next: Data<'me'>) => void }
 const fields: Record<keyof Settings, string> = {
@@ -161,6 +163,17 @@ export function SettingsPanel({ workspace, update }: Props) {
   const { me, api, run, busy, role, tell } = workspace
   const manage = role === '管理员' || role === '负责人'
   const [team, setTeam] = useState<Data<'users'>>([])
+  const [temporary, show] = useState<{ id: string; password: string }>()
+  useEffect(() => {
+    if (!temporary) return
+    const clear = () => show(undefined)
+    const timer = window.setTimeout(clear, 60000)
+    window.addEventListener('pagehide', clear)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', clear)
+    }
+  }, [temporary])
   const [cards, setCards] = useState<Data<'connections'>>([])
   const [error, warn] = useState('')
   useEffect(() => {
@@ -193,44 +206,17 @@ export function SettingsPanel({ workspace, update }: Props) {
           {error}
         </p>
       )}
-      <form
-        className="panel stack"
-        id="password"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const form = e.currentTarget
-          const input = Object.fromEntries(new FormData(form))
+      <AiQuotaPanel workspace={workspace} manage={manage} />
+      <PasswordForm
+        busy={busy}
+        onSave={(input, form) => {
           void run(async () => {
             await api('auth/password', 'ok', input)
             form.reset()
             update({ ...me, must_change_password: false })
           }, '密码已更新，其他会话已退出。')
         }}
-      >
-        <h2>个人密码</h2>
-        <div className="shop-grid">
-          <label>
-            当前密码
-            <input
-              required
-              type="password"
-              name="current_password"
-              autoComplete="current-password"
-            />
-          </label>
-          <label>
-            新密码（至少 8 位）
-            <input
-              required
-              minLength={8}
-              type="password"
-              name="new_password"
-              autoComplete="new-password"
-            />
-          </label>
-          <button disabled={busy}>修改密码</button>
-        </div>
-      </form>
+      />
       {role !== '财务' && (
         <>
           <form
@@ -296,31 +282,104 @@ export function SettingsPanel({ workspace, update }: Props) {
         </>
       )}
       {manage && (
-        <section className="panel stack">
-          <h2>团队账号</h2>
+        <section className="panel stack team-ops">
+          <div className="bar">
+            <h2>团队账号</h2>
+            <small>{team.length} 位成员</small>
+          </div>
           {team.map((member) => (
-            <div className="bar" key={member.user_id}>
-              <span>
-                {member.display_name} · {member.role}
-                <small>{member.email}</small>
-              </span>
-              <span>{member.status === 'active' ? '使用中' : '已停用'}</span>
-              {member.user_id !== me.user_id && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      setTeam(
-                        await api('users', 'users', {
-                          user_id: member.user_id,
-                          status: member.status === 'active' ? 'disabled' : 'active',
-                        }),
-                      )
-                    }, '成员状态已更新。')
-                  }
-                >
-                  {member.status === 'active' ? '停用' : '启用'}
-                </button>
+            <div key={member.user_id} className="stack team-entry">
+              <div className="bar">
+                <span>
+                  {member.display_name} · {member.role}
+                  <small>{member.email}</small>
+                </span>
+                <div className="row">
+                  {member.must_change_password && (
+                    <span className="badge change-badge">待改初始密码</span>
+                  )}
+                  <span>{member.status === 'active' ? '使用中' : '已停用'}</span>
+                  {member.user_id !== me.user_id &&
+                    (role === '负责人' || member.role !== '负责人') && (
+                      <>
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                '确认重置 ' +
+                                  member.display_name +
+                                  '（' +
+                                  member.email +
+                                  '）的密码？所有旧登录会话将立即失效。',
+                              )
+                            )
+                              return
+                            show(undefined)
+                            void run(async () => {
+                              const result = await api(
+                                'users/' + member.user_id + '/reset-password',
+                                'resetPassword',
+                                {},
+                              )
+                              show({ id: member.user_id, password: result.temporary_password })
+                              setTeam((prev) =>
+                                prev.map((row) =>
+                                  row.user_id === member.user_id
+                                    ? { ...row, must_change_password: true }
+                                    : row,
+                                ),
+                              )
+                            })
+                          }}
+                        >
+                          重置密码
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              setTeam(
+                                await api('users', 'users', {
+                                  user_id: member.user_id,
+                                  status: member.status === 'active' ? 'disabled' : 'active',
+                                }),
+                              )
+                            }, '成员状态已更新。')
+                          }
+                        >
+                          {member.status === 'active' ? '停用' : '启用'}
+                        </button>
+                      </>
+                    )}
+                </div>
+              </div>
+              {temporary?.id === member.user_id && (
+                <div className="temp-password stack" role="status">
+                  <strong>{member.display_name} 的临时密码</strong>
+                  <div className="row">
+                    <code>{temporary.password}</code>
+                    <button
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(temporary.password)
+                          tell('已复制临时密码，请私下转交。')
+                        } catch {
+                          workspace.caution('无法访问剪贴板，请手动复制临时密码。')
+                        }
+                      }}
+                    >
+                      复制
+                    </button>
+                    <button className="quiet" onClick={() => show(undefined)}>
+                      关闭
+                    </button>
+                  </div>
+                  <small>
+                    仅显示一次，请私下转交，成员旧登录已立即失效。请在 60
+                    秒内复制，成员首次登录后须立即修改。
+                  </small>
+                </div>
               )}
             </div>
           ))}
@@ -349,9 +408,11 @@ export function SettingsPanel({ workspace, update }: Props) {
               <label>
                 岗位
                 <select name="role">
-                  {Role.options.map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
+                  {Role.options
+                    .filter((r) => role === '负责人' || r !== '负责人')
+                    .map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
                 </select>
               </label>
               <label>
@@ -370,5 +431,48 @@ export function SettingsPanel({ workspace, update }: Props) {
         </section>
       )}
     </div>
+  )
+}
+
+export function PasswordForm({
+  busy,
+  requiredChange,
+  onSave,
+}: {
+  busy: boolean
+  requiredChange?: boolean
+  onSave: (input: object, form: HTMLFormElement) => void
+}) {
+  return (
+    <form
+      className="panel stack"
+      id="password"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSave(Object.fromEntries(new FormData(e.currentTarget)), e.currentTarget)
+      }}
+    >
+      <h2>{requiredChange ? '首次登录，请修改初始密码' : '个人密码'}</h2>
+      <div className={requiredChange ? 'stack' : 'shop-grid'}>
+        <label>
+          当前密码
+          <input required type="password" name="current_password" autoComplete="current-password" />
+        </label>
+        <label>
+          新密码（至少 8 位）
+          <input
+            required
+            minLength={8}
+            maxLength={256}
+            type="password"
+            name="new_password"
+            autoComplete="new-password"
+          />
+        </label>
+        <button className={requiredChange ? 'primary' : ''} disabled={busy}>
+          修改密码
+        </button>
+      </div>
+    </form>
   )
 }

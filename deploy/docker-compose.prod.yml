@@ -1,0 +1,100 @@
+name: ftw-prod
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+x-runtime: &runtime
+  restart: unless-stopped
+  logging: *logs
+x-checked: &checked
+  check:
+    condition: service_completed_successfully
+
+services:
+  # Fail closed at launch, while allowing offline compose config without any secrets.
+  check:
+    image: postgres:17-alpine
+    logging: *logs
+    environment:
+      DOMAIN: ${PUBLIC_DOMAIN:-}
+      DB_PASS: ${POSTGRES_PASSWORD:-}
+      BUCKET_USER: ${S3_ACCESS_KEY:-}
+      BUCKET_PASS: ${S3_SECRET_KEY:-}
+      TOKEN_KEY: ${TOKEN_ENCRYPTION_KEY:-}
+      OWNER_EMAIL: ${ADMIN_EMAIL:-}
+      OWNER_PASS: ${ADMIN_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$DOMAIN" && test "$$DOMAIN" != app.example.com &&
+        test "$${#DB_PASS}" -ge 24 && test "$${#BUCKET_PASS}" -ge 24 &&
+        test -n "$$BUCKET_USER" && test "$$BUCKET_USER" != ftw-demo &&
+        test "$${#TOKEN_KEY}" -ge 32 && test -n "$$OWNER_EMAIL" &&
+        test "$${#OWNER_PASS}" -ge 16 || { echo 'Set production domain, credentials and encryption key.' >&2; exit 1; }
+  postgres:
+    <<: *runtime
+    depends_on: *checked
+  redis:
+    <<: *runtime
+    depends_on: *checked
+  minio:
+    <<: *runtime
+    depends_on: *checked
+  migrate:
+    logging: *logs
+    environment:
+      AUTH_MODE: session
+  api:
+    <<: *runtime
+    ports: !reset []
+    expose: ["18901"]
+    environment:
+      PORT: "18901"
+      AUTH_MODE: session
+      TRUST_PROXY: "1"
+      WEB_ORIGIN: https://${PUBLIC_DOMAIN:-app.example.com}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:18901/v1/health').then(r=>r.json()).then(r=>process.exit(r.data.status==='ok'?0:1))"]
+  worker:
+    <<: *runtime
+    environment:
+      AUTH_MODE: session
+  web:
+    <<: *runtime
+    ports: !reset []
+    expose: ["18900"]
+    command: ["node","node_modules/next/dist/bin/next","start","-H","0.0.0.0","-p","18900"]
+    environment:
+      API_PORT: same-origin
+  caddy:
+    <<: *runtime
+    image: caddy:2-alpine
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-app.example.com}
+      API_UPSTREAM: api:18901
+      WEB_UPSTREAM: web:18900
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./deploy/Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_started
+      api:
+        condition: service_healthy
+
+networks:
+  default:
+    name: ftw-prod-network
+volumes:
+  postgres-data:
+    name: ftw-prod-postgres-data
+  redis-data:
+    name: ftw-prod-redis-data
+  minio-data:
+    name: ftw-prod-minio-data
+  caddy-data:
+  caddy-config:

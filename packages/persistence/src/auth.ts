@@ -99,11 +99,37 @@ export async function changePassword(s: Session, current: string, next: string) 
 export function members(s: Session) {
   return s.rows<Member>('SELECT ' + fields + ' FROM users WHERE @e ORDER BY created_at')
 }
+export async function resetPassword(s: Session, userId: string, requested?: string) {
+  requireThat(userId !== s.userId, 409, 'reset_self')
+  const account = await s.one<{ role_id: Role; password_hash: string }>(
+    'SELECT role_id,password_hash FROM users WHERE @e AND user_id=? FOR UPDATE',
+    userId,
+  )
+  requireThat(
+    s.actor.role === '负责人' || (s.actor.role === '管理员' && account.role_id !== '负责人'),
+    403,
+    'scope_denied',
+  )
+  const temporary_password = requested ?? randomBytes(12).toString('base64url')
+  requireThat(!verify(temporary_password, account.password_hash), 422, 'weak_password')
+  await s.rows(
+    'UPDATE users SET password_hash=?,must_change_password=true WHERE @e AND user_id=?',
+    hashPassword(temporary_password),
+    userId,
+  )
+  await s.rows(
+    'UPDATE sessions SET revoked_at=now() WHERE @e AND user_id=? AND revoked_at IS NULL',
+    userId,
+  )
+  await s.audit('user.reset_password', userId)
+  return { temporary_password, must_change_password: true }
+}
 export async function addMember(
   s: Session,
   input: { email: string; password: string; display_name: string; role: Role },
   must_change_password = true,
 ) {
+  requireThat(s.actor.role === '负责人' || input.role !== '负责人', 403, 'scope_denied')
   const user_id = uid()
   await s.insert(
     'users',
@@ -130,6 +156,7 @@ export async function setMemberStatus(s: Session, userId: string, status: Member
     'SELECT ' + fields + ' FROM users WHERE @e AND user_id=?',
     userId,
   )
+  requireThat(s.actor.role === '负责人' || account.role !== '负责人', 403, 'scope_denied')
   if (status === 'disabled' && account.role === '负责人' && account.status === 'active')
     requireThat(
       (await members(s)).some(

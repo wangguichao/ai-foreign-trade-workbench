@@ -85,6 +85,7 @@ services:
     environment:
       <<: *services
       PORT: "3001"
+      TRUST_PROXY: ${TRUST_PROXY:-0}
       BIND_HOST: 0.0.0.0
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:18900}
       AI_PROVIDER_MODE: ${AI_PROVIDER_MODE:-mock}

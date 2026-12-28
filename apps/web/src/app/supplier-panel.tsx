@@ -3,6 +3,7 @@ import type { SupplierQuote } from '@ftw/contracts'
 import type { Workspace } from './use-workspace'
 import { field, today } from './inquiry-data'
 import { Icon } from './icons'
+import { SheetTools } from './sheet-tools'
 
 const units = { piece: '件', carton: '箱', set: '套' }
 const check = (flag: boolean | null, title: string) =>
@@ -36,6 +37,7 @@ export function SupplierPanel({
           </button>
         )}
       </div>
+      <SheetTools w={w} path="supplier-quotes" refresh={refresh} editable={editable} />
       {open && (
         <form
           className="stack"

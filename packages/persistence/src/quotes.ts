@@ -1,6 +1,6 @@
 import { quotationDraft } from '@ftw/ai'
 import type { QuoteInput, QuoteVersion, SupplierInput, SupplierQuote } from '@ftw/contracts'
-import { perPiece, quoteImpact } from '../../calculation'
+import { extendedCost, perPiece, quoteImpact } from '../../calculation'
 import { current } from './catalog'
 import { activeLead, findLead } from './inquiries'
 import { requireThat, Session, uid } from './db'
@@ -65,6 +65,45 @@ export async function quoteHead(s: Session, quote: string) {
       quote,
     ),
   )
+}
+// Only customer-facing fields cross the print boundary, including for historical versions.
+export async function formalQuote(s: Session, quote: string, version: string) {
+  const v = present(
+    await s.one<QuoteVersion>(projection + ' AND h.quote_id=? AND v.version_id=?', quote, version),
+  )
+  requireThat(v.cost_cny !== null && !v.missing_fees.length, 409, 'missing_fee')
+  requireThat(!v.approval_required || v.approved_by, 409, 'quote_approval_required')
+  const {
+    sku,
+    version_no,
+    product_version_id,
+    product_name,
+    lead_id,
+    qty,
+    unit_price_usd,
+    incoterms,
+    payment_terms,
+    packing_terms,
+    lead_days,
+    valid_to,
+    created_at,
+  } = v
+  return {
+    sku,
+    version_no,
+    product_version_id,
+    product_name,
+    lead_id,
+    qty,
+    unit_price_usd,
+    incoterms,
+    payment_terms,
+    packing_terms,
+    lead_days,
+    valid_to,
+    created_at,
+    total_usd: extendedCost(qty, unit_price_usd),
+  }
 }
 export async function quotes(s: Session, lead?: string) {
   if (lead) await findLead(s, lead)

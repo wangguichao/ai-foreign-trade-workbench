@@ -8,6 +8,7 @@ import { QuoteDesk } from './quote-desk'
 import { useList, statuses, channelLabels } from './inquiry-data'
 import type { Workspace } from './use-workspace'
 import './inquiry.css'
+import { matches } from './sheet-tools'
 
 function sourceLabel(lead: Lead) {
   const source = lead.source
@@ -28,9 +29,15 @@ export function InquiryCenter({ workspace: w }: { workspace: Workspace }) {
   const [filter, setFilter] = useState('')
   const [creating, create] = useState(false)
   const [quoting, quote] = useState(w.focus?.section === 'pricing')
-  const visible = list.rows.filter((l) => (filter ? l.status === filter : !l.merged_into))
+  const [query, search] = useState('')
+  const visible = list.rows.filter(
+    (l) =>
+      (filter ? l.status === filter : !l.merged_into) &&
+      matches(query, l.contracting_party.name, l.source_id, l.inquiry_verbatim),
+  )
   const lead = visible.find((l) => l.lead_id === selected) ?? visible[0]
   function choose(id: string) {
+    search('')
     setFilter('')
     select(id)
     create(false)
@@ -107,6 +114,14 @@ export function InquiryCenter({ workspace: w }: { workspace: Workspace }) {
                 刷新
               </button>
             </div>
+            <input
+              type="search"
+              aria-label="搜索线索"
+              placeholder="买家、来源编号或询盘原话"
+              disabled={w.busy || creating}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
             <select
               aria-label="筛选线索状态"
               value={filter}

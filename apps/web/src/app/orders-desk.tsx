@@ -3,6 +3,8 @@ import type { Data, QuoteVersion } from '@ftw/contracts'
 import { Icon } from './icons'
 import { useList } from './inquiry-data'
 import { stamp } from './labels'
+import { matches } from './sheet-tools'
+import { EvidenceAttachments } from './evidence-attachments'
 import { Field, Options, submit, digits } from './fulfillment-fields'
 import type { Workspace } from './use-workspace'
 
@@ -35,7 +37,12 @@ export function OrdersDesk({
   const quotes = useList(w.api, w.access.operator ? 'quotes' : '', 'quotes')
   const [selected, select] = useState(w.focus?.focus_id ?? '')
   const [creating, create] = useState(false)
-  const o = orders.find((item) => item.order_id === selected) ?? orders[0]
+  const [query, search] = useState(''),
+    [state, filter] = useState('')
+  const visible = orders.filter(
+    (item) => matches(query, item.order_no, item.sku) && (!state || state === item.handover_status),
+  )
+  const o = visible.find((item) => item.order_id === selected) ?? visible[0]
   const available = quotes.rows.filter(
     (v) =>
       v.production_handover_ready && !orders.some((item) => item.quote_version_id === v.version_id),
@@ -48,6 +55,23 @@ export function OrdersDesk({
         </p>
       )}
       <div className="bar panel f-picker">
+        <div className="sheet-search">
+          <input
+            type="search"
+            aria-label="搜索生产订单"
+            placeholder="订单号或 SKU"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <select aria-label="筛选订单状态" value={state} onChange={(e) => filter(e.target.value)}>
+            <option value="">全部状态</option>
+            {Object.entries(status).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
         {o ? (
           <label>
             生产订单
@@ -59,7 +83,7 @@ export function OrdersDesk({
                 create(false)
               }}
             >
-              {orders.map((item) => (
+              {visible.map((item) => (
                 <option key={item.order_id} value={item.order_id}>
                   {item.order_no} · {item.product_name} · {status[item.handover_status]}
                 </option>
@@ -69,7 +93,7 @@ export function OrdersDesk({
         ) : (
           <h2>
             <Icon name="sheet" />
-            尚无生产订单
+            {orders.length ? '暂无匹配订单' : '尚无生产订单'}
           </h2>
         )}
         {w.access.operator && (
@@ -84,7 +108,7 @@ export function OrdersDesk({
           </div>
         )}
       </div>
-      {(!o || creating) && w.access.operator ? (
+      {(!orders.length || creating) && w.access.operator ? (
         quotes.loading ? (
           <p>正在读取确认版…</p>
         ) : available.length ? (
@@ -92,6 +116,8 @@ export function OrdersDesk({
             w={w}
             options={available}
             saved={(id) => {
+              filter('')
+              search('')
               select(id)
               create(false)
               refresh()
@@ -144,6 +170,7 @@ export function OrdersDesk({
                 </div>
               </div>
             </section>
+            <EvidenceAttachments w={w} type="order_handover" id={o.order_id} expanded />
             <div className="f-columns">
               <DocumentDesk o={o} w={w} />
               <div className="stack">
@@ -261,6 +288,24 @@ function DocumentDesk({ w, o }: Pick<Focus, 'w' | 'o'>) {
         <article className="f-paper stack">
           <div className="bar">
             <h2>{types[type]}</h2>
+            <button
+              className="primary"
+              disabled={w.busy}
+              onClick={() =>
+                w.file(
+                  path + '/' + d.version_id + '/pdf',
+                  type + '-' + p.order_no + '-V' + d.version_no + '.pdf',
+                )
+              }
+            >
+              <Icon name="sheet" />
+              导出 PDF
+            </button>
+          </div>
+          <div className="bar">
+            <b>
+              {p.order_no} / {p.sku}
+            </b>
             <select
               aria-label="单证版本"
               value={d.version_id}
@@ -274,12 +319,7 @@ function DocumentDesk({ w, o }: Pick<Focus, 'w' | 'o'>) {
               ))}
             </select>
           </div>
-          <div className="bar">
-            <b>
-              {p.order_no} / {p.sku}
-            </b>
-            <small>{stamp(d.created_at, w.settings.default_timezone)}</small>
-          </div>
+          <small>{stamp(d.created_at, w.settings.default_timezone)}</small>
           <div className="f-doc-line">
             <b>{p.product_name}</b>
             <strong>{digits(p.qty)} 件</strong>
@@ -395,6 +435,7 @@ function Milestones({ w, o, refresh }: Focus) {
               {m.acceptor_role} · {m.accepted_at ? '已签收' : '待签收'}
             </span>
           </div>
+          <EvidenceAttachments w={w} type="order_milestone" id={m.milestone_id} />
           {m.accepted_at ? (
             <small>
               {m.evidence_ref} · {stamp(m.accepted_at, w.settings.default_timezone)} ·{' '}

@@ -1,6 +1,11 @@
-import { fieldTypes, type Facts, type Pack } from '@ftw/contracts'
+import {
+  catalogFields,
+  fieldTypes,
+  type Facts,
+  type Pack,
+  type CatalogField as Field,
+} from '@ftw/contracts'
 import { Icon } from './icons'
-type Field = Pack['schema'][number]
 type Fitment = { model: string; from: string; to: string }
 export type Entry = {
   text: string
@@ -54,7 +59,7 @@ const hints = {
 }
 export function collectFacts(pack: Pack, entries: Record<string, Entry>): Facts | string {
   const facts: Facts = {}
-  for (const field of pack.schema) {
+  for (const field of catalogFields(pack)) {
     const entry = entries[field.key]
     const value = readValue(field, entry)
     if (value === undefined) continue

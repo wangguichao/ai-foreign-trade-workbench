@@ -1,0 +1,15 @@
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/*.dump
+**/*.blob
+**/ftw-backups
+**/node_modules
+**/.next
+**/dist
+.git
+docs
+*.docx

@@ -84,6 +84,43 @@ export const Member = z.object({
   status: z.enum(['active', 'disabled']),
 })
 export type Member = z.infer<typeof Member>
+const quotaLimit = z.int().positive().max(2147483647).nullable()
+const unitPrice = z
+  .string()
+  .regex(/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/)
+  .nullable()
+export const QuotaPolicy = z.strictObject({
+  daily_text_limit: quotaLimit,
+  daily_image_limit: quotaLimit,
+  monthly_text_limit: quotaLimit,
+  monthly_image_limit: quotaLimit,
+  enforce_in_mock: z.boolean(),
+  text_unit_cost_cny: unitPrice,
+  image_unit_cost_cny: unitPrice,
+})
+export type QuotaPolicy = z.infer<typeof QuotaPolicy>
+const usageCounts = z.object({
+  daily_text: z.int(),
+  monthly_text: z.int(),
+  daily_image: z.int(),
+  monthly_image: z.int(),
+  total_tokens: z.int().nullable(),
+  estimated_cost_cny: z.string().nullable(),
+  daily_text_held: z.int(),
+  monthly_text_held: z.int(),
+  daily_image_held: z.int(),
+  monthly_image_held: z.int(),
+})
+const usageMode = z.enum(['mock', 'live'])
+const aiUsage = usageCounts.extend({
+  timezone: z.string(),
+  text_mode: usageMode,
+  image_mode: usageMode,
+  policy: QuotaPolicy,
+  members: z.array(
+    usageCounts.extend({ user_id: z.string(), display_name: z.string(), role: Role }),
+  ),
+})
 export const ManagedChannel = z.enum(['x', 'facebook_page', 'wordpress'])
 export type ManagedChannel = z.infer<typeof ManagedChannel>
 export const credentialKeys = {
@@ -196,6 +233,35 @@ export const IndustryPack = z
   })
   .refine((p) => new Set(p.schema.map((f) => f.key)).size === p.schema.length)
 export type Pack = z.infer<typeof IndustryPack>
+// Shared catalog attributes are independent of immutable industry pack versions.
+type PackField = Pack['schema'][number]
+export type CatalogField = Omit<PackField, 'required_if'> & {
+  required_if: PackField['required_if'] | 'optional'
+}
+function sharedField(key: string, label: string, unit: string | null): CatalogField {
+  return {
+    key,
+    label,
+    unit,
+    type: unit ? 'positive' : 'text',
+    required_if: 'optional',
+    owner_role: '资料员',
+    ai_policy: 'deny',
+    source_path: key,
+  }
+}
+export function catalogFields(pack: Pack): CatalogField[] {
+  return [
+    ...pack.schema,
+    ...[
+      sharedField('material', '材质', null),
+      sharedField('units_per_pack', '装箱数', '件/箱'),
+      sharedField('moq', '起订量', '件'),
+      sharedField('lead_days', '交期(天)', '天'),
+      sharedField('specs', '规格补充', null),
+    ].filter((f) => !pack.schema.some((d) => d.key === f.key)),
+  ]
+}
 export function packId(p: Pack) {
   return p.pack_code + '_' + p.version_no.replace('.', '_')
 }
@@ -612,7 +678,124 @@ export const Audit = z.object({
   object_id: z.string().nullable(),
   occurred_at: z.string(),
 })
+export function csvText(table: string[][]) {
+  return (
+    '\uFEFF' +
+    table
+      .map((row) =>
+        row
+          .map((cell) => {
+            const safe = /^[\s\p{Cc}]*[=+@-]/u.test(cell.normalize('NFKC')) ? "'" + cell : cell
+            return '"' + safe.replaceAll('"', '""') + '"'
+          })
+          .join(','),
+      )
+      .join('\r\n') +
+    '\r\n'
+  )
+}
+const rowStatus = z.enum(['create', 'update', 'skip', 'error'])
+const line = z.number().int().positive()
+export const AttachmentTarget = z.enum([
+  'quote_confirmation',
+  'order_handover',
+  'order_milestone',
+  'custody_event',
+  'claim_evidence',
+  'bank_entry',
+  'account_change',
+  'compliance_task',
+])
+export type AttachmentTarget = z.infer<typeof AttachmentTarget>
+export const AttachmentInput = z.strictObject({
+  target_type: AttachmentTarget,
+  target_id: id,
+  note: z.string().trim().max(500).nullish(),
+})
+const attachment = z.object({
+  attachment_id: id,
+  target_type: AttachmentTarget,
+  target_id: id,
+  file_name: text,
+  byte_size: z.int().positive(),
+  mime: z.enum(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  note: z.string().nullable(),
+  created_by: z.string(),
+  created_at: z.string(),
+})
+export const CatalogueInput = z.strictObject({
+  title: z.string().trim().min(1).max(100).optional(),
+  product_ids: z
+    .array(id)
+    .min(1)
+    .max(30)
+    .refine((ids) => new Set(ids).size === ids.length),
+  include_unverified: z.literal(false).optional(),
+  market: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z]{2}$/)
+    .toLowerCase()
+    .default('us'),
+})
 export const Responses = {
+  attachment,
+  attachments: z.array(attachment),
+  attachmentPreview: attachment.extend({
+    data_url: z.string().nullable(),
+    download_path: z.string(),
+  }),
+  importPreview: z.object({
+    preview_id: id,
+    headers: z.array(z.string()),
+    suggested_mapping: z.record(id, z.string()),
+    fields: z.array(z.object({ key: id, label: text })),
+    total_rows: z.number(),
+    create_count: z.number(),
+    update_count: z.number(),
+    skip_count: z.number(),
+    error_count: z.number(),
+    rows: z.array(
+      z.object({
+        line,
+        status: rowStatus,
+        values: z.record(id, z.string()),
+        normalized: ProductInput.nullable(),
+        reasons: z.array(z.string()),
+        missing: z.array(z.string()),
+      }),
+    ),
+  }),
+  importResult: z.object({
+    created: z.number(),
+    updated: z.number(),
+    skipped: z.number(),
+    errors: z.number(),
+    rows: z.array(
+      z.object({
+        line,
+        status: rowStatus,
+        sku: z.string(),
+        product_id: id.optional(),
+        version_id: id.optional(),
+      }),
+    ),
+  }),
+  ledgerResult: z.object({
+    created: z.number(),
+    skipped: z.number(),
+    duplicate_skipped: z.number(),
+    errors: z.array(z.object({ line, code: z.string(), field: z.string().optional() })),
+    rows: z.array(
+      z.object({
+        line,
+        status: z.enum(['created', 'skipped', 'duplicate_skipped']),
+        ref: z.string(),
+        price_per_piece_cny: z.string().optional(),
+      }),
+    ),
+  }),
   ...financeResponses,
   ...fulfillmentResponses,
   ...inquiryResponses,
@@ -620,6 +803,11 @@ export const Responses = {
   ok: z.object({ ok: z.literal(true) }),
   me: Member.extend({ workspace_settings: Settings, auth_mode: z.enum(['session', 'demo']) }),
   users: z.array(Member),
+  resetPassword: z.strictObject({
+    temporary_password: z.string(),
+    must_change_password: z.literal(true),
+  }),
+  aiUsage,
   settings: Settings,
   connections: z.array(Connection),
   connection: Connection,

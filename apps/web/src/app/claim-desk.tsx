@@ -2,6 +2,7 @@ import type { Data } from '@ftw/contracts'
 import type { Workspace } from './use-workspace'
 import { Icon } from './icons'
 import { today } from './inquiry-data'
+import { EvidenceAttachments } from './evidence-attachments'
 import { Field, submit, digits, yuan } from './fulfillment-fields'
 
 type Props = { w: Workspace; b: Data<'batch'>; refresh: () => void }
@@ -134,6 +135,7 @@ export function ClaimDesk({
               {c.inspection_reason ? ' · ' + c.inspection_reason : ''}
             </small>
           </div>
+          <EvidenceAttachments w={w} type="claim_evidence" id={c.claim_id} />
           <div className="f-payout">
             {steps.map((s, i) => {
               const event = c.events.find((e) => e.status === s)

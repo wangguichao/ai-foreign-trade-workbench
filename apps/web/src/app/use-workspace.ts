@@ -13,7 +13,15 @@ import {
   type Pack,
   type VisualRequest,
 } from '@ftw/contracts'
-import { approvalBody, createApi, downloadImage, errorText, type Api, type Space } from './api'
+import {
+  approvalBody,
+  createApi,
+  downloadImage,
+  downloadFile,
+  errorText,
+  type Api,
+  type Space,
+} from './api'
 import { duration } from './use-elapsed'
 import { permissions, findingTips } from './labels'
 import { useAttempts } from './use-attempts'
@@ -52,6 +60,16 @@ type Input = {
   me: Data<'me'>
 }
 
+async function listProducts(api: Api, active = () => true) {
+  const path = 'products?include_archived=1'
+  const catalog = await api(path, 'products')
+  while (active() && catalog.next_cursor) {
+    const more = await api(path + '&cursor=' + catalog.next_cursor, 'products')
+    catalog.items.push(...more.items)
+    catalog.next_cursor = more.next_cursor
+  }
+  return catalog
+}
 function mediaPath(productId: string) {
   return 'media?product_id=' + encodeURIComponent(productId)
 }
@@ -128,20 +146,12 @@ export function useWorkspace({ port, role, space, initial, start, me }: Input) {
     let active = true
     async function load() {
       const [catalog, templates, status, channelsStatus, drafts] = await Promise.all([
-        api('products?include_archived=1', 'products'),
+        listProducts(api, () => active),
         api('industry-packs', 'packs'),
         api('ai/status', 'aiStatus'),
         api('connectors/status', 'connectorStatus'),
         Promise.all(initial.versions.map((version) => api('contents/' + version, 'content'))),
       ])
-      while (active && catalog.next_cursor) {
-        const more = await api(
-          'products?include_archived=1&cursor=' + catalog.next_cursor,
-          'products',
-        )
-        catalog.items.push(...more.items)
-        catalog.next_cursor = more.next_cursor
-      }
       if (!active) return
       const selected =
         catalog.items.find((item) => !item.archived && item.product_id === initial.productId) ??
@@ -537,6 +547,17 @@ export function useWorkspace({ port, role, space, initial, start, me }: Input) {
     hiddenMedia: allAssets.filter((a) => a.archived),
     hiddenProducts: allProducts.filter((p) => p.archived),
     download: (id: string) => run(() => downloadImage(port, space, id)),
+    file: (path: string, filename: string, body?: object) =>
+      run(() => downloadFile(port, space, path, filename, body)),
+    sheet: (path: string, filename: string) => run(() => downloadFile(port, space, path, filename)),
+    async refreshCatalog(first?: string) {
+      const { items } = await listProducts(api)
+      setProducts(items)
+      reset({ productId: first ?? productId })
+    },
+    async refreshImages() {
+      if (productId) setAssets(await listMedia(api, productId))
+    },
     role,
     space,
     access,

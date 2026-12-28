@@ -18,6 +18,8 @@ __pycache__/
 *.key
 *.pfx
 *.p12
+ftw-backups/
+*.dump
 
 # Local logs, editors and OS files
 *.log
